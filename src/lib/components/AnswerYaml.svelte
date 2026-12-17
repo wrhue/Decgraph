@@ -93,7 +93,7 @@
 	}
 	@keyframes -global-dg-grow {
 		0% {
-			background: #fde68a;
+			background: var(--flash);
 		}
 		100% {
 			background: transparent;

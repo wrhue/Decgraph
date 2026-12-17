@@ -65,7 +65,7 @@
 		width: 28px;
 		height: 28px;
 		border-radius: 7px;
-		background: #d97706;
+		background: var(--amber);
 		color: #fff;
 	}
 	h3 {

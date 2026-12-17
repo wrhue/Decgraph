@@ -339,9 +339,9 @@
 	.outcome {
 		margin-bottom: 18px;
 		padding: 20px;
-		border: 1px solid #bfe5cc;
+		border: 1px solid var(--ok-line);
 		border-radius: 12px;
-		background: linear-gradient(180deg, #f2fbf5, #fff);
+		background: linear-gradient(180deg, var(--ok-softer), var(--surface));
 		box-shadow: var(--shadow-sm);
 	}
 	.eyebrow {
@@ -367,8 +367,8 @@
 		gap: 5px;
 		padding: 6px 10px;
 		border-radius: 8px;
-		background: #fff1f3;
-		color: #be123c;
+		background: var(--rose-soft);
+		color: var(--rose-text);
 		font-size: 12px;
 	}
 	.outcome-id {
@@ -412,7 +412,7 @@
 	.dock-body {
 		flex: 1;
 		min-height: 0;
-		background: rgb(248 250 252 / 0.45);
+		background: var(--tint);
 	}
 	.dock-empty {
 		margin: 0;

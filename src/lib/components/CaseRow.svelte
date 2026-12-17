@@ -203,7 +203,7 @@
 		height: 20px;
 		padding: 0 5px;
 		border-radius: 999px;
-		background: #d97706;
+		background: var(--amber);
 		color: #fff;
 		font-family: var(--mono);
 		font-size: 11px;
@@ -250,7 +250,7 @@
 		gap: 6px;
 		margin-top: 8px;
 		padding: 10px;
-		border: 1px solid #d6e3fd;
+		border: 1px solid var(--accent-line);
 		border-radius: var(--radius-sm);
 		background: var(--accent-softer);
 	}

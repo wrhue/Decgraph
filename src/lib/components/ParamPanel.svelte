@@ -308,7 +308,7 @@
 		font-size: 12px;
 	}
 	.vars li.spotted {
-		border-color: #0e7490;
+		border-color: var(--teal);
 		box-shadow: 0 0 0 3px rgb(14 116 144 / 0.15);
 	}
 	.var-head {
@@ -324,7 +324,7 @@
 		gap: 2px;
 	}
 	.vars code {
-		color: #0e7490;
+		color: var(--teal);
 		font-weight: 600;
 	}
 	.var-label {

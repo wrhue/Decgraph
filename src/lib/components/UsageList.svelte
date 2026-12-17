@@ -60,10 +60,10 @@
 		font-weight: 600;
 	}
 	.group.write {
-		color: #0e7490;
+		color: var(--teal);
 	}
 	.group.read {
-		color: #7c3aed;
+		color: var(--violet);
 	}
 	.group span {
 		color: var(--muted);
@@ -99,10 +99,10 @@
 		color: var(--muted);
 	}
 	button.write .icon {
-		color: #0e7490;
+		color: var(--teal);
 	}
 	button.read .icon {
-		color: #7c3aed;
+		color: var(--violet);
 	}
 	code {
 		font-weight: 600;

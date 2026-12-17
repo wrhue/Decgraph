@@ -4,7 +4,11 @@
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import Copy from '@lucide/svelte/icons/copy';
+	import BookOpen from '@lucide/svelte/icons/book-open';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import Menu from '@lucide/svelte/icons/menu';
+	import Settings from '@lucide/svelte/icons/settings';
+	import AppPage from '#lib/components/AppPage.svelte';
 	import PanelBottomClose from '@lucide/svelte/icons/panel-bottom-close';
 	import PanelBottomOpen from '@lucide/svelte/icons/panel-bottom-open';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
@@ -45,6 +49,13 @@
 	let templateName = $state(TEMPLATES[0].name);
 	let showPrompt = $state(false);
 	let showTemplates = $state(false);
+	let showMenu = $state(false);
+	/** 設定・ドキュメントの画面。エディタの上に重ねて開く */
+	let appPage = $state<'settings' | 'docs' | null>(null);
+	function openPage(page: 'settings' | 'docs') {
+		showMenu = false;
+		appPage = page;
+	}
 	const dirty = $derived(yamlText !== savedText);
 
 	const parsed = $derived(parseSchema(yamlText));
@@ -229,7 +240,10 @@
 <svelte:window
 	bind:innerWidth={innerW}
 	onkeydown={(e) => {
-		if (e.key === 'Escape' && spotlight) spotlight = null;
+		if (e.key === 'Escape') {
+			if (showMenu) showMenu = false;
+			else if (spotlight && !appPage) spotlight = null;
+		}
 		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
 			e.preventDefault();
 			save();
@@ -322,7 +336,32 @@
 				</div>
 			{/if}
 		</div>
+		<!-- 設定・ドキュメントへの入口 -->
+		<div class="menu-wrap">
+			<button
+				class="btn ghost icon nav-toggle"
+				aria-expanded={showMenu}
+				aria-haspopup="menu"
+				aria-label="メニュー"
+				title="設定・ドキュメント"
+				onclick={() => (showMenu = !showMenu)}
+			>
+				<Menu size={17} />
+			</button>
+			{#if showMenu}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div class="menu-backdrop" onclick={() => (showMenu = false)}></div>
+				<div class="menu nav-menu" role="menu">
+					<button role="menuitem" onclick={() => openPage('settings')}><Settings size={15} />設定</button>
+					<button role="menuitem" onclick={() => openPage('docs')}><BookOpen size={15} />ドキュメント</button>
+				</div>
+			{/if}
+		</div>
 	</header>
+
+	{#if appPage}
+		<AppPage page={appPage} onclose={() => (appPage = null)} />
+	{/if}
 
 	<main style:--side-w="{sideW}px" style:--player-w="{playerColW}px">
 		<!-- フロー図は main 全体に敷き、各ペーンはすりガラスで上に重ねる -->
@@ -578,7 +617,7 @@
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
-		background: #b9c0cb;
+		background: var(--track);
 	}
 	.state.dirty {
 		color: var(--warn);
@@ -638,6 +677,21 @@
 	}
 	header .btn.soft {
 		margin-left: 6px;
+	}
+	.nav-toggle {
+		width: 32px;
+		height: 32px;
+		margin-left: 4px;
+		color: var(--text-2);
+	}
+	.nav-menu {
+		width: 200px;
+	}
+	.nav-menu > button {
+		flex-direction: row;
+		align-items: center;
+		gap: 10px;
+		color: var(--text);
 	}
 	.prompt-menu {
 		display: flex;
@@ -806,7 +860,7 @@
 		overflow: auto;
 		list-style: none;
 		border-bottom: 1px solid var(--glass-line);
-		background: rgb(248 250 252 / 0.6);
+		background: var(--tint);
 		font-size: 12px;
 		line-height: 1.5;
 	}

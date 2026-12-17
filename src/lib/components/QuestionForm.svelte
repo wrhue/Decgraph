@@ -144,7 +144,7 @@
 			background 0.12s;
 	}
 	.option:hover {
-		border-color: #b6c7ee;
+		border-color: var(--accent-line-strong);
 		background: var(--accent-softer);
 	}
 	.option:has(input:checked) {

@@ -23,6 +23,49 @@
 	--danger-soft: #fdeeee;
 	--warn: #d97706;
 	--warn-soft: #fdf4e6;
+	--accent-deep: #1e40af;
+	--accent-line: #d6e3fd;
+	--accent-line-strong: #b4c8f4;
+	--accent-soft-hover: #dde8fe;
+	--danger-line: #f5c2c2;
+	--ok-line: #bfe5cc;
+	--ok-softer: #f6fcf8;
+	--line-hover: #bcc3ce;
+	/* スイッチの溝・スクロールバー・未保存の印 */
+	--track: #cfd5de;
+	/* 一段だけ沈んだ面(半透明なのでガラスの上でも使える) */
+	--tint: rgb(248 250 252 / 0.55);
+	--flash: #fde68a;
+	--selection: #dbe6fe;
+
+	/* フロー図 */
+	--grid: #e1e5ec;
+	--edge: #a7afbd;
+	/* 条件のラベル */
+	--note-bg: #fffaf0;
+	--note-line: #f3dcb5;
+	--note-text: #92400e;
+	/* ノードの種類ごとの色。分岐 = 琥珀、加算 = 青緑、合流 = 紫、割り込み = 赤 */
+	--amber: #d97706;
+	--amber-soft: #fff7e8;
+	--teal: #0e7490;
+	--teal-soft: #f0fafc;
+	--teal-line: #99d5e0;
+	--violet: #7c3aed;
+	--violet-soft: #f7f3ff;
+	--violet-line: #c4b5fd;
+	--violet-bar: #ede4ff;
+	--rose: #e11d48;
+	--rose-soft: #fff1f3;
+	--rose-text: #be123c;
+
+	/* YAML の色分け */
+	--hl-key: #1d4ed8;
+	--hl-string: #0f766e;
+	--hl-number: #b45309;
+	--hl-keyword: #7c3aed;
+	--hl-comment: #94a3b8;
+	--gutter: #c0c6d0;
 
 	/* パラメーターの型ごとの色(ブループリントのピン風) */
 	--pin-text: #db2777;
@@ -43,6 +86,83 @@
 	--sans: 'Noto Sans JP', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', system-ui,
 		sans-serif;
 	--mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+}
+
+/* ダークモード。色の役割は :root と同じで、値だけを暗い背景向けにする */
+:root[data-theme='dark'] {
+	color-scheme: dark;
+
+	--bg: #0f1218;
+	--canvas: #11151c;
+	--surface: #181c24;
+	--surface-2: #1d222b;
+	--line: #2a303b;
+	--line-strong: #3a4250;
+	--line-hover: #4a5363;
+	--text: #e5e9f0;
+	--text-2: #b4bcc8;
+	--muted: #7d8696;
+
+	--accent: #5b8cff;
+	--accent-hover: #7aa2ff;
+	--accent-deep: #8fb0ff;
+	--accent-soft: #1d2a45;
+	--accent-softer: #172036;
+	--accent-soft-hover: #24355a;
+	--accent-line: #2c406b;
+	--accent-line-strong: #3d5687;
+	--accent-ring: rgb(91 140 255 / 0.3);
+
+	--ok: #34c26b;
+	--ok-soft: #14291d;
+	--ok-softer: #132219;
+	--ok-line: #22573a;
+	--danger: #f06464;
+	--danger-soft: #3a1d1f;
+	--danger-line: #6b2c2f;
+	--warn: #f0a23a;
+	--warn-soft: #33270f;
+
+	--pin-text: #f472b6;
+	--pin-number: #4ade80;
+	--pin-boolean: #f87171;
+
+	--shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
+	--shadow: 0 1px 3px rgb(0 0 0 / 0.4), 0 4px 14px rgb(0 0 0 / 0.35);
+
+	--glass: rgb(24 28 36 / 0.58);
+	--glass-strong: rgb(24 28 36 / 0.88);
+	--glass-line: rgb(70 78 92 / 0.7);
+
+	--track: #3a4250;
+	--tint: rgb(255 255 255 / 0.03);
+	--flash: rgb(250 204 21 / 0.28);
+	--selection: #2c406b;
+
+	--grid: #1c212a;
+	--edge: #5a6374;
+	--note-bg: #2a2214;
+	--note-line: #5c4520;
+	--note-text: #f5c26b;
+	--amber: #e08a12;
+	--amber-soft: #2b2112;
+	--teal: #1aa3bd;
+	--teal-soft: #11262b;
+	--teal-line: #1f5b66;
+	--violet: #9a6cf7;
+	--violet-soft: #1f1a33;
+	--violet-line: #4b3a80;
+	--violet-bar: #2e2550;
+	--rose: #f43f5e;
+	--rose-soft: #2e161c;
+	--rose-text: #fda4af;
+
+	--hl-key: #8fb0ff;
+	--hl-string: #5eead4;
+	--hl-number: #fbbf24;
+	--hl-keyword: #c4b5fd;
+	--hl-comment: #6b7686;
+	--gutter: #4a5363;
 }
 
 *,
@@ -120,12 +240,12 @@ textarea {
 	color: #fff;
 }
 .btn.soft {
-	border-color: #d6e3fd;
+	border-color: var(--accent-line);
 	background: var(--accent-soft);
 	color: var(--accent);
 }
 .btn.soft:hover:not(:disabled) {
-	background: #dde8fe;
+	background: var(--accent-soft-hover);
 	color: var(--accent-hover);
 }
 .btn.ghost {
@@ -147,7 +267,7 @@ textarea {
 	padding: 0;
 }
 .btn.danger:hover:not(:disabled) {
-	border-color: #f5c2c2;
+	border-color: var(--danger-line);
 	background: var(--danger-soft);
 	color: var(--danger);
 }
@@ -169,7 +289,7 @@ select.field {
 	padding-right: 4px;
 }
 .field:hover {
-	border-color: #bcc3ce;
+	border-color: var(--line-hover);
 }
 .field:focus {
 	outline: none;
@@ -193,7 +313,7 @@ select.field {
 	margin: 0;
 	appearance: none;
 	border-radius: 999px;
-	background: #cfd5de;
+	background: var(--track);
 	cursor: pointer;
 	transition: background 0.15s;
 }
@@ -310,7 +430,7 @@ select.field {
 ::-webkit-scrollbar-thumb {
 	border: 3px solid transparent;
 	border-radius: 999px;
-	background: #cfd5de padding-box;
+	background: var(--track) padding-box;
 }
 
 /* ペーンの大きさを変えている間は、文字選択や図の操作を止める(Resizer.svelte) */

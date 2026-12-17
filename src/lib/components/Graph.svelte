@@ -11,6 +11,7 @@
 	import FlowNode, { type FlowNodeType } from './FlowNode.svelte';
 	import MatchInspector from './MatchInspector.svelte';
 	import QuestionInspector from './QuestionInspector.svelte';
+	import { resolvedTheme } from '#lib/theme.svelte.ts';
 
 	let {
 		schema,
@@ -198,7 +199,7 @@
 			{edgeTypes}
 			fitView
 			fitViewOptions={{ padding: fitPadding }}
-			forceColorMode="light"
+			forceColorMode={resolvedTheme()}
 			minZoom={0.2}
 			nodesConnectable={false}
 			onnodeclick={({ node }) => {
@@ -247,24 +248,27 @@
 	.graph {
 		position: relative;
 		height: 100%;
-		--xy-background-color-default: var(--canvas);
-		--xy-background-pattern-color-default: #e1e5ec;
-		--xy-edge-stroke-default: #a7afbd;
-		--xy-edge-stroke-width-default: 1.6;
-		--xy-edge-label-color-default: var(--text-2);
-		--xy-edge-label-background-color-default: transparent;
-		--xy-controls-button-background-color-default: var(--surface);
-		--xy-controls-button-background-color-hover-default: var(--surface-2);
-		--xy-controls-button-border-color-default: var(--line);
-		--xy-attribution-background-color-default: transparent;
+		/* Svelte Flow のダーク用の既定値(*-default)に負けないよう、優先される側の変数で指定する */
+		--xy-background-color: var(--canvas);
+		--xy-background-pattern-color: var(--grid);
+		--xy-edge-stroke: var(--edge);
+		--xy-edge-stroke-width: 1.6;
+		--xy-edge-label-color: var(--text-2);
+		--xy-edge-label-background-color: transparent;
+		--xy-controls-button-background-color: var(--surface);
+		--xy-controls-button-background-color-hover: var(--surface-2);
+		--xy-controls-button-border-color: var(--line);
+		--xy-controls-button-color: var(--text-2);
+		--xy-controls-button-color-hover: var(--text);
+		--xy-attribution-background-color: transparent;
 	}
 	/* 線のラベル(条件)。ラベルは別の層に描かれるので、線と同じクラスを dg-label に付けている */
 	.graph :global(.dg-label) {
 		padding: 2px 8px;
-		border: 1px solid #f3dcb5;
+		border: 1px solid var(--note-line);
 		border-radius: 999px;
-		background: #fffaf0;
-		color: #92400e;
+		background: var(--note-bg);
+		color: var(--note-text);
 		font-family: var(--mono);
 		font-size: 10.5px;
 		box-shadow: var(--shadow-sm);
@@ -305,18 +309,18 @@
 		opacity: 0.25;
 	}
 	.graph :global(.svelte-flow__edge.spot path.svelte-flow__edge-path) {
-		stroke: #0e7490;
+		stroke: var(--teal);
 		stroke-width: 2.8;
 	}
 	.graph :global(.dg-label.spot) {
-		border-color: #0e7490;
-		background: #0e7490;
+		border-color: var(--teal);
+		background: var(--teal);
 		color: #fff;
 	}
 
 	/* マウスが乗った線: 太く濃くし、ラベルも目立たせる */
 	.graph :global(.svelte-flow__edge.hovered path.svelte-flow__edge-path) {
-		stroke: #1e40af;
+		stroke: var(--accent-deep);
 		stroke-width: 3.4;
 		filter: drop-shadow(0 0 3px rgb(37 99 235 / 0.45));
 	}
@@ -325,8 +329,8 @@
 	}
 	.graph :global(.dg-label.hovered) {
 		z-index: 1001 !important;
-		border-color: #1e40af;
-		background: #1e40af;
+		border-color: var(--accent-deep);
+		background: var(--accent-deep);
 		color: #fff;
 		font-weight: 600;
 		box-shadow: 0 0 0 3px rgb(37 99 235 / 0.25), var(--shadow);
@@ -361,7 +365,7 @@
 		margin: 0;
 		padding: 5px 10px;
 		border-radius: 999px;
-		background: rgb(255 255 255 / 0.85);
+		background: var(--glass-strong);
 		color: var(--muted);
 		font-size: 11.5px;
 		pointer-events: none;

@@ -193,11 +193,11 @@
 		border-color: var(--line-strong);
 	}
 	.item.open {
-		border-color: #c7d7fb;
+		border-color: var(--accent-line-strong);
 		box-shadow: 0 0 0 3px var(--accent-softer);
 	}
 	.item.spotted {
-		border-color: #0e7490;
+		border-color: var(--teal);
 		box-shadow: 0 0 0 3px rgb(14 116 144 / 0.15);
 	}
 	.head {

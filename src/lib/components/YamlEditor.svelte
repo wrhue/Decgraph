@@ -46,7 +46,7 @@
 		'.cm-content': { padding: '8px 0', caretColor: 'var(--accent)' },
 		'.cm-gutters': {
 			backgroundColor: 'transparent',
-			color: '#c0c6d0',
+			color: 'var(--gutter)',
 			border: 'none',
 			paddingLeft: '6px'
 		},
@@ -54,7 +54,7 @@
 		'.cm-revealed': { animation: 'dg-reveal 2.4s ease-out' },
 		'.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--muted)' },
 		'&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
-			backgroundColor: '#dbe6fe !important'
+			backgroundColor: 'var(--selection) !important'
 		}
 	});
 
@@ -136,7 +136,7 @@
 	@keyframes -global-dg-reveal {
 		0%,
 		40% {
-			background: #fde68a;
+			background: var(--flash);
 		}
 		100% {
 			background: transparent;

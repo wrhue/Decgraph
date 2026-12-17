@@ -33,15 +33,15 @@
 		cursor: pointer;
 	}
 	.find:hover {
-		border-color: #0e7490;
-		color: #0e7490;
+		border-color: var(--teal);
+		color: var(--teal);
 	}
 	.find.unused {
 		color: var(--muted);
 	}
 	.find.active {
-		border-color: #0e7490;
-		background: #0e7490;
+		border-color: var(--teal);
+		background: var(--teal);
 		color: #fff;
 	}
 </style>

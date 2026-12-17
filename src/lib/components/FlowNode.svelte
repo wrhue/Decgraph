@@ -226,45 +226,45 @@
 	/* 加算: 水色の小さなカプセル。通ると変数が増える */
 	.node.count {
 		padding: 0 12px;
-		border: 1.5px solid #99d5e0;
+		border: 1.5px solid var(--teal-line);
 		border-radius: 999px;
-		background: #f0fafc;
+		background: var(--teal-soft);
 	}
 	.node.count .icon {
 		width: 24px;
 		height: 24px;
 		border-radius: 50%;
-		background: #0e7490;
+		background: var(--teal);
 		color: #fff;
 	}
 	.node.count .kind {
-		color: #0e7490;
+		color: var(--teal);
 		font-weight: 600;
 	}
 	.node.count .label code {
-		color: #0e7490;
+		color: var(--teal);
 		font-weight: 600;
 	}
 
 	/* 割り込み: ローズ色。入力ソケットがなく、条件を満たすとどこからでも飛んでくる入口 */
 	.node.interrupt {
-		border: 1.5px dashed #f43f5e;
+		border: 1.5px dashed var(--rose);
 		border-radius: 12px;
-		background: linear-gradient(180deg, #fff1f3, #fff);
+		background: linear-gradient(180deg, var(--rose-soft), var(--surface));
 	}
 	.node.interrupt .icon {
-		background: #e11d48;
+		background: var(--rose);
 		color: #fff;
 	}
 	.node.interrupt .kind {
-		color: #e11d48;
+		color: var(--rose);
 		font-weight: 600;
 	}
 	.node.interrupt .cond {
 		display: block;
 		margin-top: 3px;
 		overflow: hidden;
-		color: #be123c;
+		color: var(--rose-text);
 		font-size: 10.5px;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -277,12 +277,12 @@
 
 	/* 合流: 紫のカプセル型。入力ごとに上辺へソケットを並べる */
 	.node.merge {
-		--merge: #7c3aed;
+		--merge: var(--violet);
 		justify-content: center;
 		padding: 0 14px;
-		border: 1.5px solid #c4b5fd;
+		border: 1.5px solid var(--violet-line);
 		border-radius: 999px;
-		background: #f7f3ff;
+		background: var(--violet-soft);
 	}
 	.node.merge .body {
 		justify-content: center;
@@ -320,7 +320,7 @@
 		height: 10px;
 		border: 1.5px solid var(--merge);
 		border-radius: 5px;
-		background: #ede4ff;
+		background: var(--violet-bar);
 	}
 	.node.merge.visited .merge-bar,
 	.node.merge.current .merge-bar {
@@ -346,9 +346,9 @@
 
 	/* 判定: 緑の帯付き。行き止まりなので下にソケットは無い */
 	.node.result {
-		border-color: #bfe5cc;
+		border-color: var(--ok-line);
 		border-left: 4px solid var(--ok);
-		background: #f6fcf8;
+		background: var(--ok-softer);
 	}
 	.node.result .icon {
 		background: var(--ok);
@@ -374,8 +374,8 @@
 
 	/* 分岐: 六角形、琥珀色。枠と背景は SVG で描く */
 	.node.match {
-		--match: #d97706;
-		--match-soft: #fff7e8;
+		--match: var(--amber);
+		--match-soft: var(--amber-soft);
 		justify-content: center;
 		padding: 0 26px 12px;
 		border: none;
@@ -414,7 +414,7 @@
 		transform: translateX(-50%);
 		padding: 0 5px;
 		border-radius: 999px;
-		color: #92400e;
+		color: var(--note-text);
 		font-family: var(--mono);
 		font-size: 10px;
 		font-weight: 600;
@@ -448,7 +448,7 @@
 
 	/* 再生中 */
 	.node.visited {
-		border-color: #a9c2f7;
+		border-color: var(--accent-line-strong);
 		background: var(--accent-softer);
 	}
 	.node.match.visited .shape path {
@@ -492,14 +492,14 @@
 		box-shadow: 0 0 0 4px rgb(14 116 144 / 0.25);
 	}
 	.node.spot-write:not(.match) {
-		border-color: #0e7490;
+		border-color: var(--teal);
 	}
 	.node.spot-read:not(.match) {
-		border-color: #7c3aed;
+		border-color: var(--violet);
 		box-shadow: 0 0 0 4px rgb(124 58 237 / 0.22);
 	}
 	.node.match.spot-read .shape path {
-		stroke: #7c3aed;
+		stroke: var(--violet);
 		stroke-width: 2.6;
 	}
 	.spot-tag {
@@ -509,23 +509,23 @@
 		z-index: 2;
 		padding: 0 7px;
 		border-radius: 999px;
-		background: #0e7490;
+		background: var(--teal);
 		color: #fff;
 		font-size: 10px;
 		font-weight: 600;
 		line-height: 17px;
 	}
 	.node.spot-read .spot-tag {
-		background: #7c3aed;
+		background: var(--violet);
 	}
 
 	/* マウスが乗っている線の両端 */
 	.node.linked:not(.match) {
-		border-color: #1e40af;
+		border-color: var(--accent-deep);
 		box-shadow: 0 0 0 3px rgb(37 99 235 / 0.2);
 	}
 	.node.match.linked .shape path {
-		stroke: #1e40af;
+		stroke: var(--accent-deep);
 		stroke-width: 2.2;
 	}
 
