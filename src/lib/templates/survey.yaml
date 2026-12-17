@@ -16,12 +16,14 @@ nodes:
   - id: age
     type: question
     label: 年齢を教えてください
+    description: 満年齢を数字で入力してください。
     answer: number
   - id: age_gate
     type: match
   - id: guardian
     type: question
     label: 保護者のお名前は?
+    description: 3 歳以下の方は、保護者の方のお名前をお願いします。
     answer: text
   - id: hobbies
     type: question
@@ -32,6 +34,7 @@ nodes:
       - { value: sports, label: スポーツ }
       - { value: reading, label: 読書 }
       - { value: games, label: ゲーム }
+    description: 当てはまるものがなければ、何も選ばずに次へ進めます。
     required: false
   - id: hobby_gate
     type: match
@@ -51,6 +54,7 @@ nodes:
   - id: start_date
     type: question
     label: 利用開始日は?
+    description: プロプランの料金は、この日から発生します。
     answer: date
   - id: comment
     type: question

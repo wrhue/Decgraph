@@ -11,8 +11,9 @@
 	import Sun from '@lucide/svelte/icons/sun';
 	import { setTheme, theme, type ThemeMode } from '#lib/theme.svelte.ts';
 	import { marked } from 'marked';
-	// 使い方は docs/guide.md に書き、GitHub でもこの画面でも同じものを読めるようにしている
+	// ドキュメントは docs/ の .md に書き、GitHub でもこの画面でも同じものを読めるようにしている
 	import guide from '../../../docs/guide.md?raw';
+	import templates from '../../../docs/templates.md?raw';
 
 	let { page, onclose }: { page: 'settings' | 'docs'; onclose: () => void } = $props();
 
@@ -23,17 +24,30 @@
 	];
 
 	// 自分で書いた .md なので、HTML として表示してよい
-	const guideHtml = marked.parse(guide, { async: false });
-	/** 目次。見出し(##)の順番で、表示した h2 と対応させる */
-	const toc = [...guide.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+	const DOCS = [
+		{ title: '使い方', md: guide },
+		{ title: 'テンプレートの仕様', md: templates }
+	].map((d) => ({
+		...d,
+		html: marked.parse(d.md, { async: false }),
+		/** 目次。見出し(## と ###)の順番で、表示した h2・h3 と対応させる */
+		toc: [...d.md.matchAll(/^(##|###) (.+)$/gm)].map((m) => ({ title: m[2], deep: m[1] === '###' }))
+	}));
+	let current = $state(0);
+	const shown = $derived(DOCS[current]);
 	let doc = $state<HTMLElement>();
+	let scroller = $state<HTMLElement>();
 	const jump = (i: number) =>
-		doc?.querySelectorAll('h2')[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		doc?.querySelectorAll('h2, h3')[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+	const open = (i: number) => {
+		current = i;
+		scroller?.scrollTo({ top: 0 });
+	};
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
 
-<div class="page" role="dialog" aria-modal="true" aria-label={page === 'settings' ? '設定' : 'ドキュメント'}>
+<div class="page" bind:this={scroller} role="dialog" aria-modal="true" aria-label={page === 'settings' ? '設定' : 'ドキュメント'}>
 	<div class="bar">
 		<button class="btn ghost" onclick={onclose}><ArrowLeft size={15} />エディタに戻る</button>
 	</div>
@@ -61,13 +75,20 @@
 		{:else}
 			<div class="docs">
 				<nav class="toc" aria-label="目次">
-					<p class="toc-title"><BookOpen size={14} />目次</p>
-					{#each toc as title, i (i)}
-						<button onclick={() => jump(i)}>{title}</button>
+					<p class="toc-title"><BookOpen size={14} />ドキュメント</p>
+					{#each DOCS as d, i (i)}
+						<button class="doc-link" aria-current={i === current ? 'page' : undefined} onclick={() => open(i)}>
+							{d.title}
+						</button>
+						{#if i === current}
+							{#each d.toc as t, j (j)}
+								<button class="sub" class:deep={t.deep} onclick={() => jump(j)}>{t.title}</button>
+							{/each}
+						{/if}
 					{/each}
 				</nav>
 				<article class="card doc" bind:this={doc}>
-					{@html guideHtml}
+					{@html shown.html}
 				</article>
 			</div>
 		{/if}
@@ -203,6 +224,24 @@
 		background: var(--accent-softer);
 		color: var(--accent);
 	}
+	.toc .doc-link {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.toc .doc-link[aria-current='page'] {
+		color: var(--accent);
+	}
+	.toc .sub {
+		padding-left: 22px;
+		font-size: 12.5px;
+	}
+	.toc .sub.deep {
+		padding-top: 3px;
+		padding-bottom: 3px;
+		padding-left: 34px;
+		color: var(--muted);
+		font-size: 12px;
+	}
 	@media (max-width: 760px) {
 		.docs {
 			grid-template-columns: 1fr;
@@ -231,6 +270,7 @@
 	.doc :global(h3) {
 		margin: 28px 0 8px;
 		font-size: 15px;
+		scroll-margin-top: 16px;
 	}
 	.doc :global(p),
 	.doc :global(ul),
@@ -278,6 +318,15 @@
 	.doc :global(th) {
 		background: var(--surface-2);
 		font-weight: 600;
+	}
+	.doc :global(hr) {
+		margin: 32px 0 0;
+		border: none;
+		border-top: 1px solid var(--line);
+	}
+	.doc :global(h4) {
+		margin: 20px 0 6px;
+		font-size: 14px;
 	}
 	.doc :global(strong) {
 		color: var(--text);
