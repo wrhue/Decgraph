@@ -3,6 +3,7 @@
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
+	import Copy from '@lucide/svelte/icons/copy';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import Save from '@lucide/svelte/icons/save';
@@ -38,6 +39,7 @@
 	let savedText = $state(TEMPLATES[0].yaml);
 	let file = $state.raw<{ name: string; handle: FileSystemFileHandle | null } | null>(null);
 	let templateName = $state(TEMPLATES[0].name);
+	let showPrompt = $state(false);
 	let showTemplates = $state(false);
 	const dirty = $derived(yamlText !== savedText);
 
@@ -270,13 +272,47 @@
 			<Save size={15} />保存
 		</button>
 		<button class="btn ghost" onclick={saveAs}>別名で保存</button>
-		<button
-			class="btn soft"
-			onclick={() => copy(aiPrompt, 'AI用プロンプト')}
-			title="ChatGPTなどに貼り付けると、スキーマYAMLを書いてもらえます"
-		>
-			<Sparkles size={15} />AI用プロンプトをコピー
-		</button>
+		<!-- 押してすぐコピーせず、中身を見せてからコピーする -->
+		<div class="menu-wrap">
+			<button
+				class="btn soft"
+				aria-expanded={showPrompt}
+				aria-haspopup="dialog"
+				onclick={() => (showPrompt = !showPrompt)}
+				title="ChatGPTなどに貼り付けると、スキーマYAMLを書いてもらえます"
+			>
+				<Sparkles size={15} />AI用プロンプト<ChevronDown size={14} />
+			</button>
+			{#if showPrompt}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div class="menu-backdrop" onclick={() => (showPrompt = false)}></div>
+				<div
+					class="menu prompt-menu"
+					role="dialog"
+					aria-label="AI用プロンプト"
+					tabindex="-1"
+					onkeydown={(e) => e.key === 'Escape' && (showPrompt = false)}
+				>
+					<p class="prompt-note">
+						ChatGPT などにこの文を貼り付け、続けて作りたい質問の流れを書くと、スキーマYAMLを書いてもらえます。
+					</p>
+					<textarea class="field prompt-text mono" readonly value={aiPrompt} aria-label="プロンプトの本文"></textarea>
+					<div class="prompt-foot">
+						<span class="prompt-size">{aiPrompt.split('\n').length} 行・{aiPrompt.length.toLocaleString()} 文字</span>
+						<button class="btn ghost" onclick={() => (showPrompt = false)}>閉じる</button>
+						<button
+							class="btn primary"
+							onclick={() => {
+								copy(aiPrompt, 'AI用プロンプト');
+								showPrompt = false;
+							}}
+						>
+							<Copy size={14} />コピー
+						</button>
+					</div>
+				</div>
+			{/if}
+		</div>
 	</header>
 
 	<main style:--player-w={playerOpen ? `${playerWidth}px` : '44px'} class:resizing>
@@ -534,7 +570,7 @@
 		background: var(--surface);
 		box-shadow: var(--shadow);
 	}
-	.menu button {
+	.menu > button {
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
@@ -546,7 +582,7 @@
 		text-align: left;
 		cursor: pointer;
 	}
-	.menu button:hover {
+	.menu > button:hover {
 		background: var(--accent-softer);
 	}
 	.menu strong {
@@ -559,6 +595,38 @@
 	}
 	header .btn.soft {
 		margin-left: 6px;
+	}
+	.prompt-menu {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		width: min(560px, calc(100vw - 28px));
+		padding: 12px;
+	}
+	.prompt-note {
+		margin: 0;
+		color: var(--text-2);
+		font-size: 12px;
+		line-height: 1.5;
+	}
+	.prompt-text {
+		height: min(46vh, 420px);
+		padding: 8px 10px;
+		resize: vertical;
+		background: var(--surface-2);
+		font-size: 11.5px;
+		line-height: 1.5;
+		white-space: pre;
+	}
+	.prompt-foot {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.prompt-size {
+		margin-right: auto;
+		color: var(--muted);
+		font-size: 11.5px;
 	}
 
 	/* ---------------- 本体 */
