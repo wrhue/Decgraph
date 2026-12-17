@@ -203,6 +203,16 @@
 		white-space: nowrap;
 	}
 
+	/* 質問: 質問文は2行まで折り返し、それ以上は … で切る(高さは layout.ts の見積もりで決まる) */
+	.node.question .label {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
 	/* 開始: 丸いピル型、緑 */
 	.node.start {
 		border-radius: 999px;

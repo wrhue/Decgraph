@@ -570,3 +570,20 @@ describe('判定・合流ノードとライセンス判定テンプレート', (
 		);
 	});
 });
+
+describe('質問ノードの大きさ', () => {
+	it('短い質問は1行、長い質問は2行ぶんの高さ。3行以上にはならない', async () => {
+		const { nodeSize, textLines, NODE_H, LINE_H, QUESTION_W } = await import('./layout');
+		expect(textLines('何歳ですか?', 204)).toBe(1);
+		expect(textLines('自社の製品やサービスに組み込んで、第三者に配布しますか?', 204)).toBe(2);
+		expect(textLines('あ'.repeat(200), 204)).toBe(2);
+		const text = (label: string) =>
+			`id: t\nversion: 1\nnodes:\n  - { id: start, type: start }\n  - { id: q, type: question, answer: text, label: '${label}' }\nedges:\n  - { from: start, to: q }`;
+		const size = (label: string) => {
+			const s = parseSchema(text(label)).schema!;
+			return nodeSize(s, s.nodes[1]);
+		};
+		expect(size('何歳ですか?')).toEqual({ w: QUESTION_W, h: NODE_H });
+		expect(size('Kumo Studio を使った仕事の年間売上はいくらですか?(万円)')).toEqual({ w: QUESTION_W, h: NODE_H + LINE_H });
+	});
+});
