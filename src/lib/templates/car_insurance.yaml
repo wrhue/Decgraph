@@ -3,8 +3,10 @@
 # 実在の保険会社・商品・保険料とは関係ありません。
 # 項目は多いが、分岐は 2 か所だけ(今の保険があるか、車両保険をつけるか)。
 # 最後に加算ノードを順に通り、変数 $premium に架空の保険料を積み上げる。
-# 加算の by には式を書ける(四則演算と「条件 ? はい : いいえ」)。
-# 判定の文中の {{ 式 }} は、計算した値に置き換えて表示する。
+# - 料金や割合は、選択肢の data に表として持たせ、式から「設問id.データ名」で読む(例: car_class.base)
+# - 加算の by は「足す量」、set は「入れる値」(月払いの割増と、最後の四捨五入で使っている)
+# - 判定の文中の {{ 式 }} は、計算した値に置き換えて表示する
+# - 設問の min / max / pattern は入力のチェック(等級は 1〜20、郵便番号は 7 桁の数字 など)
 id: car_insurance
 version: 2026.12
 title: 自動車保険 申込書(架空)
@@ -43,6 +45,7 @@ nodes:
     label: 郵便番号
     description: ハイフンなしの 7 桁で入力してください。
     answer: text
+    pattern: '\d{7}'
   - id: address
     type: question
     label: ご住所
@@ -51,13 +54,16 @@ nodes:
   - id: phone
     type: question
     label: 電話番号
+    description: ハイフンなしの数字で入力してください。
     help: 事故のときに連絡がつく番号をおすすめします。
     answer: text
+    pattern: '0\d{9,10}'
   - id: email
     type: question
     label: メールアドレス
     required: false
     answer: text
+    pattern: '[^@\s]+@[^@\s]+\.[^@\s]+'
 
   # ---------------------------------------------------------------- 運転する人
   - id: license_color
@@ -66,33 +72,35 @@ nodes:
     help: 免許証の有効期限の欄の帯の色です。ゴールド免許は、5 年以上無事故・無違反の人に交付されます。ゴールド免許なら保険料が 12% 安くなります。
     answer: select
     options:
-      - { value: gold, label: ゴールド }
-      - { value: blue, label: ブルー }
-      - { value: green, label: グリーン, help: 免許を取って 3 年未満の人の色です。 }
+      - { value: gold, label: ゴールド, data: { rate: -0.12 } }
+      - { value: blue, label: ブルー, data: { rate: 0 } }
+      - { value: green, label: グリーン, help: 免許を取って 3 年未満の人の色です。, data: { rate: 0 } }
   - id: driver_age
     type: question
     label: 主に運転する人の年齢は?
     answer: number
+    min: 16
+    max: 120
   - id: driver_scope
     type: question
     label: 運転する人の範囲は?
     help: 範囲を狭くするほど保険料は安くなります。範囲の外の人が運転して起きた事故は補償されません。
     answer: select
     options:
-      - { value: self, label: 本人のみ }
-      - { value: couple, label: 本人と配偶者 }
-      - { value: family, label: 家族, help: 本人・配偶者・同居の親族・別居の未婚の子です。 }
-      - { value: any, label: 限定しない, help: 友人など、誰が運転しても補償されます。 }
+      - { value: self, label: 本人のみ, data: { rate: -0.08 } }
+      - { value: couple, label: 本人と配偶者, data: { rate: -0.05 } }
+      - { value: family, label: 家族, help: 本人・配偶者・同居の親族・別居の未婚の子です。, data: { rate: 0 } }
+      - { value: any, label: 限定しない, help: 友人など、誰が運転しても補償されます。, data: { rate: 0.05 } }
   - id: age_limit
     type: question
     label: 運転する人の年齢条件は?
     help: 運転する人のうち、いちばん若い人の年齢に合わせて選んでください。条件より若い人が運転して起きた事故は補償されません。
     answer: select
     options:
-      - { value: all, label: 年齢を問わない }
-      - { value: a21, label: 21 歳以上 }
-      - { value: a26, label: 26 歳以上 }
-      - { value: a35, label: 35 歳以上 }
+      - { value: all, label: 年齢を問わない, data: { rate: 0.8 } }
+      - { value: a21, label: 21 歳以上, data: { rate: 0.35 } }
+      - { value: a26, label: 26 歳以上, data: { rate: 0 } }
+      - { value: a35, label: 35 歳以上, data: { rate: -0.05 } }
 
   # ---------------------------------------------------------------- 車
   - id: car_maker
@@ -114,30 +122,30 @@ nodes:
     label: 車の種類は?
     answer: select
     options:
-      - { value: kei, label: 軽自動車 }
-      - { value: compact, label: コンパクトカー }
-      - { value: sedan, label: セダン }
-      - { value: minivan, label: ミニバン }
-      - { value: suv, label: SUV }
-      - { value: sports, label: スポーツカー }
+      - { value: kei, label: 軽自動車, data: { base: 32000 } }
+      - { value: compact, label: コンパクトカー, data: { base: 38000 } }
+      - { value: sedan, label: セダン, data: { base: 45000 } }
+      - { value: minivan, label: ミニバン, data: { base: 48000 } }
+      - { value: suv, label: SUV, data: { base: 50000 } }
+      - { value: sports, label: スポーツカー, data: { base: 62000 } }
   - id: usage
     type: question
     label: 主な使い方は?
     answer: select
     options:
-      - { value: leisure, label: 日常・レジャー }
-      - { value: commute, label: 通勤・通学, help: 週 5 日以上、または月 15 日以上、通勤・通学に使う場合です。 }
-      - { value: business, label: 業務, help: 営業回りや配達など、仕事のために使う場合です。 }
+      - { value: leisure, label: 日常・レジャー, data: { rate: 0 } }
+      - { value: commute, label: 通勤・通学, help: 週 5 日以上、または月 15 日以上、通勤・通学に使う場合です。, data: { rate: 0.05 } }
+      - { value: business, label: 業務, help: 営業回りや配達など、仕事のために使う場合です。, data: { rate: 0.15 } }
   - id: mileage
     type: question
     label: 1 年間に走る距離は?
     help: 迷ったら、前回の車検からの走行距離を年数で割ってみてください。
     answer: select
     options:
-      - { value: m3000, label: '3,000 km 以下' }
-      - { value: m5000, label: '5,000 km 以下' }
-      - { value: m10000, label: '10,000 km 以下' }
-      - { value: over, label: '10,000 km を超える' }
+      - { value: m3000, label: '3,000 km 以下', data: { rate: -0.08 } }
+      - { value: m5000, label: '5,000 km 以下', data: { rate: -0.04 } }
+      - { value: m10000, label: '10,000 km 以下', data: { rate: 0 } }
+      - { value: over, label: '10,000 km を超える', data: { rate: 0.06 } }
 
   # ---------------------------------------------------------------- 今の保険(分岐 1)
   - id: has_prev
@@ -152,11 +160,15 @@ nodes:
     label: 今の保険の等級は?(1〜20)
     help: ノンフリート等級のことで、保険証券に書いてあります。事故がなければ毎年 1 等級ずつ上がり、等級が高いほど保険料が安くなります。
     answer: number
+    min: 1
+    max: 20
   - id: accidents
     type: question
     label: この 1 年間に、保険を使った事故は何件ありましたか?
     help: 保険を使った事故 1 件につき、次の契約の等級が原則 3 つ下がり、保険料が上がります。
     answer: number
+    min: 0
+    max: 10
 
   # ---------------------------------------------------------------- 補償(分岐 2)
   - id: property_limit
@@ -165,19 +177,19 @@ nodes:
     help: 相手の車・建物・お店の商品などを壊したときの補償です。高級車や店舗との事故では賠償額が 1 億円を超えることもあるため、無制限が一般的です。
     answer: select
     options:
-      - { value: unlimited, label: 無制限 }
-      - { value: limit_30m, label: '3,000 万円' }
-      - { value: limit_10m, label: '1,000 万円' }
+      - { value: unlimited, label: 無制限, data: { price: 6000 } }
+      - { value: limit_30m, label: '3,000 万円', data: { price: 3000 } }
+      - { value: limit_10m, label: '1,000 万円', data: { price: 1500 } }
   - id: injury
     type: question
     label: 人身傷害(自分や同乗者のけがへの補償)の上限は?
     help: 過失の割合にかかわらず、治療費や休業中の収入などを補償します。
     answer: select
     options:
-      - { value: unlimited, label: 無制限 }
-      - { value: limit_50m, label: '5,000 万円' }
-      - { value: limit_30m, label: '3,000 万円' }
-      - { value: none, label: つけない }
+      - { value: unlimited, label: 無制限, data: { price: 14000 } }
+      - { value: limit_50m, label: '5,000 万円', data: { price: 11000 } }
+      - { value: limit_30m, label: '3,000 万円', data: { price: 9000 } }
+      - { value: none, label: つけない, data: { price: 0 } }
   - id: vehicle_type
     type: question
     label: 車両保険(自分の車の修理代の補償)をつけますか?
@@ -194,9 +206,10 @@ nodes:
     help: 車両保険を使うとき、修理代のうち自分で払う金額です。免責金額を高くすると保険料が安くなります。
     answer: select
     options:
-      - { value: d0, label: 0 円(自己負担なし) }
-      - { value: d5, label: 5 万円 }
-      - { value: d10, label: 10 万円 }
+      # 車両保険の料金表(免責金額ごとの、一般型・エコノミー型の料金)
+      - { value: d0, label: 0 円(自己負担なし), data: { general: 42000, economy: 24000 } }
+      - { value: d5, label: 5 万円, data: { general: 33000, economy: 19000 } }
+      - { value: d10, label: 10 万円, data: { general: 27000, economy: 15000 } }
   - id: lawyer
     type: question
     label: 弁護士費用特約をつけますか?
@@ -224,35 +237,35 @@ nodes:
     label: 保険料の払い方は?
     answer: select
     options:
-      - { value: annual, label: 年払い(一括) }
-      - { value: monthly, label: 月払い, help: 年払いより 5% 高くなります。 }
+      - { value: annual, label: 年払い(一括), data: { factor: 1 } }
+      - { value: monthly, label: 月払い, help: 年払いより 5% 高くなります。, data: { factor: 1.05 } }
 
   # ---------------------------------------------------------------- 保険料の計算(上から順に積み上げる)
   - id: p_base
     type: count
     var: premium
     label: 車の種類による基本保険料
-    by: 'car_class == "kei" ? 32000 : car_class == "compact" ? 38000 : car_class == "sedan" ? 45000 : car_class == "minivan" ? 48000 : car_class == "suv" ? 50000 : 62000'
+    by: 'car_class.base'
   - id: p_coverage
     type: count
     var: premium
     label: 対物賠償と人身傷害
-    by: '(property_limit == "unlimited" ? 6000 : property_limit == "limit_30m" ? 3000 : 1500) + (injury == "unlimited" ? 14000 : injury == "limit_50m" ? 11000 : injury == "limit_30m" ? 9000 : 0)'
+    by: 'property_limit.price + injury.price'
   - id: p_vehicle
     type: count
     var: premium
     label: 車両保険(免責金額で変わる)
-    by: 'vehicle_type == "general" ? (deductible == "d0" ? 42000 : deductible == "d5" ? 33000 : 27000) : vehicle_type == "economy" ? (deductible == "d0" ? 24000 : deductible == "d5" ? 19000 : 15000) : 0'
+    by: 'vehicle_type == "general" ? deductible.general : vehicle_type == "economy" ? deductible.economy : 0'
   - id: p_usage
     type: count
     var: premium
     label: 使い方と走行距離
-    by: '$premium * ((usage == "business" ? 0.15 : usage == "commute" ? 0.05 : 0) + (mileage == "m3000" ? -0.08 : mileage == "m5000" ? -0.04 : mileage == "m10000" ? 0 : 0.06))'
+    by: '$premium * (usage.rate + mileage.rate)'
   - id: p_driver
     type: count
     var: premium
     label: 運転する人の年齢条件・範囲・年齢
-    by: '$premium * ((age_limit == "all" ? 0.8 : age_limit == "a21" ? 0.35 : age_limit == "a26" ? 0 : -0.05) + (driver_scope == "self" ? -0.08 : driver_scope == "couple" ? -0.05 : driver_scope == "family" ? 0 : 0.05) + (driver_age >= 70 ? 0.2 : 0))'
+    by: '$premium * (age_limit.rate + driver_scope.rate + (driver_age >= 70 ? 0.2 : 0))'
   - id: p_grade
     type: count
     var: premium
@@ -262,7 +275,7 @@ nodes:
     type: count
     var: premium
     label: ゴールド免許割引(12%)
-    by: 'license_color == "gold" ? $premium * -0.12 : 0'
+    by: '$premium * license_color.rate'
   - id: p_riders
     type: count
     var: premium
@@ -277,7 +290,12 @@ nodes:
     type: count
     var: premium
     label: 月払い(5%)
-    by: 'payment == "monthly" ? $premium * 0.05 : 0'
+    set: '$premium * payment.factor'
+  - id: p_round
+    type: count
+    var: premium
+    label: 円未満を四捨五入
+    set: 'round($premium)'
 
   # ---------------------------------------------------------------- 見積もり
   - id: quote
@@ -340,4 +358,5 @@ edges:
   - { from: p_gold, to: p_riders }
   - { from: p_riders, to: p_web }
   - { from: p_web, to: p_monthly }
-  - { from: p_monthly, to: quote }
+  - { from: p_monthly, to: p_round }
+  - { from: p_round, to: quote }

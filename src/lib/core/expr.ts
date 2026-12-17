@@ -9,8 +9,10 @@
 //   sum     := term (('+' | '-') term)*
 //   term    := unary (('*' | '/') unary)*
 //   unary   := '-' unary | primary
-//   primary := 数値 | 文字列 | true | false | 参照 | '(' cond ')'
-//   参照    := uid | '::' name | graphid '::' name | '$' 変数名
+//   primary := 数値 | 文字列 | true | false | 参照 | 関数名 '(' cond (',' cond)* ')' | '(' cond ')'
+//   参照    := uid | uid '.' データ名 | '::' name | graphid '::' name | '$' 変数名
+//
+// `uid.データ名` は、選んだ選択肢の data の値(複数選択なら、選んだものの合計)。
 
 import type { Scalar, Value } from './types';
 
@@ -20,8 +22,9 @@ export const CMP_OPS: CmpOp[] = ['==', '!=', '>', '>=', '<', '<=', 'contains'];
 
 export type Expr =
 	| { k: 'lit'; value: Scalar }
-	/** 接頭辞なしの名前。ノードの回答、無ければパラメーター */
-	| { k: 'ref'; name: string }
+	/** 接頭辞なしの名前。ノードの回答、無ければパラメーター。prop があれば、選んだ選択肢の data の値 */
+	| { k: 'ref'; name: string; prop?: string }
+	| { k: 'call'; fn: string; args: Expr[] }
 	/** `::name` または `graphid::name` */
 	| { k: 'param'; graph: string | null; name: string }
 	/** `$name`。グラフのプライベート変数(vars) */
@@ -35,7 +38,7 @@ export type Expr =
 	| { k: 'cond'; c: Expr; a: Expr; b: Expr };
 
 export type Ref =
-	| { kind: 'bare'; name: string }
+	| { kind: 'bare'; name: string; prop?: string }
 	| { kind: 'param'; graph: string | null; name: string }
 	| { kind: 'var'; name: string };
 
@@ -46,9 +49,24 @@ type Tok =
 	| { t: 'str'; v: string }
 	| { t: 'id'; v: string }
 	| { t: 'var'; v: string }
+	/** `uid.データ名` の「.データ名」 */
+	| { t: 'prop'; v: string }
 	| { t: 'op'; v: string };
 
-const OPS = ['::', '==', '!=', '>=', '<=', '&&', '||', '>', '<', '!', '(', ')', '+', '-', '*', '/', '?', ':'];
+const OPS = ['::', '==', '!=', '>=', '<=', '&&', '||', '>', '<', '!', '(', ')', '+', '-', '*', '/', '?', ':', ','];
+
+/** 関数と、引数の数(最小・最大) */
+export const FUNCTIONS: Record<string, [number, number]> = {
+	round: [1, 2],
+	floor: [1, 1],
+	ceil: [1, 1],
+	abs: [1, 1],
+	min: [1, Infinity],
+	max: [1, Infinity],
+	count: [1, 1],
+	years_between: [2, 2],
+	today: [0, 0]
+};
 const WORD_HINTS: Record<string, string> = { and: '&&', or: '||', not: '!' };
 
 function tokenize(src: string): Tok[] {
@@ -97,6 +115,13 @@ function tokenize(src: string): Tok[] {
 		if (id) {
 			toks.push({ t: 'id', v: id[0] });
 			i += id[0].length;
+			continue;
+		}
+		if (c === '.' && toks.at(-1)?.t === 'id') {
+			const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i + 1));
+			if (!name) throw new ExprError(`「.」の後にデータ名が必要です(${i + 1}文字目)`);
+			toks.push({ t: 'prop', v: name[0] });
+			i += 1 + name[0].length;
 			continue;
 		}
 		if (c === '=') throw new ExprError(`「=」は使えません。等しいかの比較は「==」です(${i + 1}文字目)`);
@@ -206,9 +231,37 @@ export function parseExpr(src: string): Expr {
 				p++;
 				return { k: 'param', graph: t.v, name: ident() };
 			}
+			if (isOp('(')) return call(t.v);
+			const prop = peek();
+			if (prop?.t === 'prop') {
+				p++;
+				return { k: 'ref', name: t.v, prop: prop.v };
+			}
 			return { k: 'ref', name: t.v };
 		}
 		throw new ExprError(`${show(t)} の位置に値がありません`);
+	}
+	function call(fn: string): Expr {
+		const arity = FUNCTIONS[fn];
+		if (!arity) {
+			throw new ExprError(`「${fn}」という関数はありません(使える関数: ${Object.keys(FUNCTIONS).join(', ')})`);
+		}
+		p++;
+		const args: Expr[] = [];
+		if (!isOp(')')) {
+			args.push(cond());
+			while (isOp(',')) {
+				p++;
+				args.push(cond());
+			}
+		}
+		if (!isOp(')')) throw new ExprError(`${fn}( の「)」が必要ですが ${show(peek())} があります`);
+		p++;
+		if (args.length < arity[0] || args.length > arity[1]) {
+			const want = arity[0] === arity[1] ? `${arity[0]} 個` : arity[1] === Infinity ? `${arity[0]} 個以上` : `${arity[0]}〜${arity[1]} 個`;
+			throw new ExprError(`${fn}() の引数は ${want}です`);
+		}
+		return { k: 'call', fn, args };
 	}
 	function ident(): string {
 		const t = peek();
@@ -231,7 +284,10 @@ export function parseExpr(src: string): Expr {
 export function collectRefs(e: Expr, out: Ref[] = []): Ref[] {
 	switch (e.k) {
 		case 'ref':
-			out.push({ kind: 'bare', name: e.name });
+			out.push({ kind: 'bare', name: e.name, ...(e.prop && { prop: e.prop }) });
+			break;
+		case 'call':
+			for (const a of e.args) collectRefs(a, out);
 			break;
 		case 'param':
 			out.push({ kind: 'param', graph: e.graph, name: e.name });
@@ -325,6 +381,12 @@ export function rewriteRefs(src: string, rename: (ref: Ref) => string | null): s
 		}
 		const prev = i > 0 ? src[i - 1] : '';
 		const id = /[A-Za-z0-9_.]/.test(prev) ? null : identAt(i);
+		// 関数名(直後が「(」)は参照ではないので、そのまま残す
+		if (id && /^\s*\(/.test(src.slice(i + id.length))) {
+			out += id;
+			i += id.length;
+			continue;
+		}
 		if (id) {
 			const name = src.startsWith('::', i + id.length) ? identAt(i + id.length + 2) : null;
 			if (name) {
@@ -351,6 +413,67 @@ export interface Scope {
 	nodeIds: ReadonlySet<string>;
 	/** グラフのプライベート変数の現在値 */
 	vars?: Record<string, number>;
+	/** 選択肢の data。設問id → 選択肢の value(文字列にしたもの) → データ名 → 値 */
+	options?: Record<string, Record<string, Record<string, Scalar>>>;
+	/** today() の返す日付(YYYY-MM-DD)。省略時は実際の今日。テストで日付を固定するのに使う */
+	today?: string;
+}
+
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function callFn(fn: string, a: Value[], s: Scope): Value {
+	const nums = a.every((x) => typeof x === 'number') ? (a as number[]) : null;
+	switch (fn) {
+		case 'round': {
+			if (!nums) return null;
+			const k = 10 ** (nums[1] ?? 0);
+			return Math.round(nums[0] * k) / k;
+		}
+		case 'floor':
+			return nums && Math.floor(nums[0]);
+		case 'ceil':
+			return nums && Math.ceil(nums[0]);
+		case 'abs':
+			return nums && Math.abs(nums[0]);
+		case 'min':
+			return nums && Math.min(...nums);
+		case 'max':
+			return nums && Math.max(...nums);
+		case 'count':
+			// 複数選択で選んだ数。未回答は 0
+			return Array.isArray(a[0]) ? a[0].length : a[0] === null ? 0 : null;
+		case 'today': {
+			const d = new Date();
+			const pad = (n: number) => String(n).padStart(2, '0');
+			return s.today ?? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+		}
+		case 'years_between': {
+			// from から to までの満年数(誕生日から今日までなら年齢)
+			const f = typeof a[0] === 'string' ? DATE_RE.exec(a[0]) : null;
+			const t = typeof a[1] === 'string' ? DATE_RE.exec(a[1]) : null;
+			if (!f || !t) return null;
+			const [fy, fm, fd] = f.slice(1).map(Number);
+			const [ty, tm, td] = t.slice(1).map(Number);
+			return ty - fy - (tm < fm || (tm === fm && td < fd) ? 1 : 0);
+		}
+	}
+	return null;
+}
+
+/** 選んだ選択肢の data の値。複数選択なら、選んだものの合計 */
+function optionValue(e: { name: string; prop?: string }, s: Scope): Value {
+	const answer = s.answers[e.name] ?? null;
+	const table = s.options?.[e.name];
+	if (answer === null || !table || !e.prop) return null;
+	const one = (v: Scalar) => table[String(v)]?.[e.prop!] ?? null;
+	if (!Array.isArray(answer)) return one(answer);
+	let sum = 0;
+	for (const v of answer) {
+		const x = one(v);
+		if (typeof x !== 'number') return null;
+		sum += x;
+	}
+	return sum;
 }
 
 /** 式の値を求める。条件(比較・論理)は true / false になる */
@@ -359,7 +482,10 @@ export function calc(e: Expr, s: Scope): Value {
 		case 'lit':
 			return e.value;
 		case 'ref':
+			if (e.prop) return optionValue(e, s);
 			return (s.nodeIds.has(e.name) ? s.answers[e.name] : s.params[e.name]) ?? null;
+		case 'call':
+			return callFn(e.fn, e.args.map((a) => calc(a, s)), s);
 		case 'param':
 			return s.params[e.name] ?? null;
 		case 'var':

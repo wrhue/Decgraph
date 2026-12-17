@@ -4,6 +4,7 @@
 //   tests:
 //     - name: 標準
 //       params: { web_discount: true }   # 省略可。書かなかったパラメーターは既定値
+//       today: 2027-01-01                 # 省略可。式の today() が返す日付を固定する
 //       answers: { car_class: kei, ... }  # 設問の id: 回答
 //       expect:                           # 書いた項目だけ確かめる
 //         result: quote                   # たどり着く判定の id(判定なしで終わるなら null)
@@ -14,7 +15,7 @@
 //         text: 年額                       # 判定の文に含まれる文字
 
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
-import { breakdown, isEmpty, outcomeText, walk, type WalkResult } from './play';
+import { breakdown, checkAnswer, outcomeText, walk, type WalkResult } from './play';
 import type { Schema, Value } from './types';
 
 export interface Expect {
@@ -33,6 +34,8 @@ export interface TestCase {
 	params: Record<string, Value>;
 	answers: Record<string, Value>;
 	expect: Expect;
+	/** 式の today() が返す日付(YYYY-MM-DD)。省略時は実行した日 */
+	today?: string;
 	/** YAML の中でこのテストが書かれている範囲(文字位置) */
 	range: { from: number; to: number } | null;
 }
@@ -112,7 +115,9 @@ export function parseTests(text: string): TestFile {
 		if ('asked' in e) expect.asked = strList(e.asked);
 		if ('not_asked' in e) expect.not_asked = strList(e.not_asked);
 		if (e.text != null) expect.text = String(e.text);
-		out.tests.push({ index: i, name, params, answers, expect, range });
+		const today = typeof t.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.today) ? t.today : undefined;
+		if (t.today != null && !today) problems.push(`「${name}」の today は YYYY-MM-DD で書いてください`);
+		out.tests.push({ index: i, name, params, answers, expect, today, range });
 	});
 	return out;
 }
@@ -180,11 +185,15 @@ export function runTest(schema: Schema, t: TestCase): TestRun {
 		}
 	}
 
-	const w = walk(schema, params, t.answers, Number.POSITIVE_INFINITY);
+	const w = walk(schema, params, t.answers, Number.POSITIVE_INFINITY, t.today);
 
-	// 聞かれたのに回答が書かれていない必須の設問
+	// 聞かれた設問の回答が、回答画面でも通るか(必須なのに書かれていない、min / max / pattern に合わない)
 	for (const id of w.answered) {
-		if (byId.get(id)?.required && isEmpty(t.answers[id])) fail(`回答 ${id}`, '必須の設問の回答', '書かれていません');
+		const problem = checkAnswer(byId.get(id)!, t.answers[id] ?? null);
+		if (problem) fail(`回答 ${id}`, '回答画面で入力できる値', `${show(t.answers[id])}: ${problem}`);
+	}
+	for (const s of w.steps) {
+		if (s.skipped) notes.push(`加算「${s.node}」の式が数値にならなかった(未回答の値を含むなど)ため、$${s.var} は変わっていません`);
 	}
 	const unused = Object.keys(t.answers).filter((id) => byId.has(id) && !w.answered.includes(id));
 	if (unused.length) notes.push(`聞かれなかった設問の回答は使われていません: ${unused.join(', ')}`);
@@ -206,7 +215,7 @@ export function runTest(schema: Schema, t: TestCase): TestRun {
 	}
 	if (ex.text !== undefined) {
 		const text = w.outcome
-			? `${outcomeText(schema, params, w, w.outcome.label)}\n${outcomeText(schema, params, w, w.outcome.description)}`
+			? `${outcomeText(schema, params, w, w.outcome.label, t.today)}\n${outcomeText(schema, params, w, w.outcome.description, t.today)}`
 			: '';
 		check('判定の文', `「${ex.text}」を含む`, text.includes(ex.text) ? '含む' : text.split('\n')[0] || '(判定なし)', text.includes(ex.text));
 	}

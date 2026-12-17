@@ -72,6 +72,7 @@ nodes:
     label: Kumo Studio を使った仕事の年間売上はいくらですか?(万円)
     help: 経費を引く前の金額を、万円単位で入力してください(1,000 万円なら 1000)。前の年の実績か、今年の見込みで構いません。
     answer: number
+    min: 0
   - id: revenue_gate
     type: match
 
@@ -85,6 +86,7 @@ nodes:
     description: パート・アルバイト・派遣を含みます。グループ会社は含みません。
     help: 役員も含みます。任意団体や独立行政法人の場合は、団体全体の人数です。
     answer: number
+    min: 0
   - id: employee_gate
     type: match
   - id: founded_years
@@ -92,6 +94,7 @@ nodes:
     label: 設立から何年たっていますか?
     help: 1 年未満なら 0 と入力してください。任意団体の場合は、活動を始めてからの年数です。
     answer: number
+    min: 0
   - id: startup_gate
     type: match
   - id: affiliates
@@ -144,6 +147,7 @@ nodes:
     label: 有給の職員は何人いますか?
     help: パートの職員を含みます。無給のボランティアや理事は含みません。
     answer: number
+    min: 0
   - id: npo_staff_gate
     type: match
   - id: c_large_npo
@@ -168,6 +172,7 @@ nodes:
     label: 使う学生は何人ですか?
     help: 1 年間に使う学生の合計です。教員は含みません。
     answer: number
+    min: 0
   - id: students_gate
     type: match
   - id: joint_research

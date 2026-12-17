@@ -18,6 +18,8 @@ nodes:
     label: 年齢を教えてください
     help: 満年齢を数字で入力してください。
     answer: number
+    min: 0
+    max: 130
   - id: age_gate
     type: match
   - id: guardian

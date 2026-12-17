@@ -760,7 +760,9 @@ edges:
 			'p_base', 'p_coverage', 'p_vehicle', 'p_usage', 'p_driver', 'p_grade', 'p_gold', 'p_riders', 'p_web'
 		]);
 		expect(b.rows[0].delta).toBe(38000);
-		expect(b.rows.reduce((t, x) => t + x.delta, 0)).toBeCloseTo(b.total);
+		// 最後に円未満を四捨五入しているので、行の合計と総額の差は 1 円未満
+		expect(Number.isInteger(b.total)).toBe(true);
+		expect(Math.abs(b.rows.reduce((t, x) => t + x.delta, 0) - b.total)).toBeLessThan(1);
 	});
 });
 
@@ -816,5 +818,222 @@ describe('テストケースYAML', () => {
 		expect(f.tests[0].expect).toMatchObject({ result: 'quote', vars: { premium: 55090 } });
 		expect(runTest(car, f.tests[0]).ok).toBe(true);
 		expect(parseTests(appendTest('', car, '空から', {}, w)).tests).toHaveLength(1);
+	});
+});
+
+describe('選択肢のデータ・関数・代入・入力チェック', () => {
+	const head = `id: d
+version: '1'
+vars: { total: { default: 0 } }
+nodes:
+  - { id: start, type: start }
+  - id: car
+    type: question
+    answer: select
+    options:
+      - { value: kei, label: 軽, data: { base: 100, rate: 0.5 } }
+      - { value: suv, label: SUV, data: { base: 300, rate: 0.1 } }
+  - id: extras
+    type: question
+    answer: multi_select
+    required: false
+    options:
+      - { value: a, data: { price: 10 } }
+      - { value: b, data: { price: 20 } }
+  - { id: born, type: question, answer: date }
+`;
+	const tail = `
+edges:
+  - { from: start, to: car }
+  - { from: car, to: extras }
+  - { from: extras, to: born }
+  - { from: born, to: c1 }
+  - { from: c1, to: c2 }
+  - { from: c2, to: done }
+`;
+	const nodes = (c1: string, c2: string, label = '{{ $total }}') => `${head}  - { id: c1, type: count, var: total, ${c1} }
+  - { id: c2, type: count, var: total, ${c2} }
+  - { id: done, type: result, label: '${label}' }${tail}`;
+	const run = (text: string, answers: Record<string, Value>, today?: string) => {
+		const sc = parseSchema(text).schema!;
+		return { sc, w: walk(sc, {}, answers, 99, today) };
+	};
+
+	it('設問id.データ名 で選んだ選択肢の data を読む。複数選択は合計', () => {
+		const text = nodes("by: 'car.base + extras.price'", "by: '$total * car.rate'");
+		expect(errors(text)).toEqual([]);
+		expect(run(text, { car: 'suv', extras: ['a', 'b'], born: '2000-01-01' }).w.vars.total).toBeCloseTo(363);
+		expect(run(text, { car: 'kei', extras: [], born: '2000-01-01' }).w.vars.total).toBeCloseTo(150);
+	});
+	it('set は値を入れ直す。数値にならなければ変数はそのまま(skipped)', () => {
+		const text = nodes("by: 'car.base'", "set: 'round($total * 1.055)'");
+		const { w } = run(text, { car: 'suv', extras: null, born: '2000-01-01' });
+		expect(w.vars.total).toBe(317);
+		expect(w.steps.map((s) => s.delta)).toEqual([300, 17]);
+		const none = run(nodes("by: 'car.base'", "set: 'extras.price * 2'"), { car: 'kei', extras: null, born: '2000-01-01' }).w;
+		expect(none.vars.total).toBe(100);
+		expect(none.steps[1]).toMatchObject({ delta: 0, skipped: true });
+		expect(errors(nodes("by: 1, set: 2", "by: 1"))[0]).toContain('by と set は同時に書けません');
+	});
+	it('関数: round / floor / ceil / abs / min / max / count / years_between / today', () => {
+		const s: Scope = { answers: { xs: ['a', 'b'], none: null }, params: {}, nodeIds: new Set(['xs', 'none']), today: '2027-03-31' };
+		const v = (src: string) => calc(parseExpr(src), s);
+		expect(v('round(2.5) + round(1.234, 2) + floor(1.9) + ceil(1.1) + abs(-3)')).toBeCloseTo(3 + 1.23 + 1 + 2 + 3);
+		expect(v('min(3, 1, 2) + max(3, 1, 2)')).toBe(4);
+		expect(v('count(xs) + count(none)')).toBe(2);
+		expect(v('today()')).toBe('2027-03-31');
+		expect(v('years_between("2000-04-01", today())')).toBe(26);
+		expect(v('years_between("2000-03-31", today())')).toBe(27);
+		expect(v('max(1, none)')).toBeNull();
+		for (const src of ['nope(1)', 'round()', 'round(1, 2, 3)', 'min(1,']) expect(() => parseExpr(src), src).toThrow(ExprError);
+		// 関数名は参照ではないので、名前の書き換えの対象にしない
+		expect(rewriteRefs('round(a) + max(a, 1)', (r) => (r.kind === 'bare' && r.name === 'a' ? 'b' : 'X'))).toBe('round(b) + max(b, 1)');
+		expect(rewriteRefs('car.base + car', (r) => (r.kind === 'bare' && r.name === 'car' ? 'auto' : null))).toBe('auto.base + auto');
+	});
+	it('today を渡すと、年齢の計算を固定できる', () => {
+		const text = nodes("set: 'years_between(born, today())'", 'by: 0', '{{ $total }} 歳');
+		const { sc, w } = run(text, { car: 'kei', extras: null, born: '1985-04-01' }, '2027-03-31');
+		expect(outcomeText(sc, {}, w, w.outcome?.label)).toBe('41 歳');
+	});
+	it('data の欠けや、選択肢のない設問への .名前 はエラー', () => {
+		expect(errors(nodes("by: 'car.price'", 'by: 1'))[0]).toContain('選択肢 kei、suv に data の「price」がありません');
+		expect(errors(nodes("by: 'born.base'", 'by: 1'))[0]).toContain('選択肢のある設問');
+	});
+	it('GUI で選択肢を編集しても data は残る', () => {
+		const text = nodes("by: 'car.base'", 'by: 1');
+		const car = parseSchema(text).schema!.nodes.find((n) => n.id === 'car')!;
+		const next = setNodeOptions(text, 'car', car.options!.map((o) => ({ ...o, label: `${o.label}!` })));
+		expect(parseSchema(next).schema!.nodes.find((n) => n.id === 'car')!.options![1]).toEqual({
+			value: 'suv', label: 'SUV!', data: { base: 300, rate: 0.1 }
+		});
+	});
+
+	const q = (extra: string) => parseSchema(`id: v
+version: '1'
+nodes:
+  - { id: start, type: start }
+  - { id: x, type: question, ${extra} }
+edges:
+  - { from: start, to: x }
+`);
+	it('min / max / pattern で入力を確かめる', () => {
+		const num = q('answer: number, min: 1, max: 20').schema!.nodes[1];
+		expect(checkAnswer(num, 0)).toContain('1 以上');
+		expect(checkAnswer(num, 21)).toContain('20 以下');
+		expect(checkAnswer(num, 20)).toBeNull();
+		const date = q('answer: date, min: 2027-01-01').schema!.nodes[1];
+		expect(checkAnswer(date, '2026-12-31')).toContain('以降');
+		expect(checkAnswer(date, '2027-01-01')).toBeNull();
+		const zip = q("answer: text, pattern: '\\d{7}', required: false").schema!.nodes[1];
+		expect(checkAnswer(zip, '123-4567')).toContain('形式');
+		expect(checkAnswer(zip, '1234567')).toBeNull();
+		expect(checkAnswer(zip, null)).toBeNull();
+		const msgs = (extra: string) => q(extra).problems.map((p) => p.message).join('|');
+		expect(msgs('answer: text, min: 1')).toContain('min は');
+		expect(msgs('answer: number, pattern: x')).toContain('pattern は');
+		expect(msgs("answer: text, pattern: '('")).toContain('正規表現として読めません');
+		expect(msgs('answer: number, min: 5, max: 1')).toContain('min が max より大きく');
+	});
+});
+
+describe('条件の値と分岐の抜けのチェック', () => {
+	const g = (edges: string, extra = '') => `id: k
+version: '1'
+params: { region: { type: text, default: JP }, seats: { type: number, default: 1 } }
+vars: { n: { default: 0 } }
+nodes:
+  - { id: start, type: start }
+  - { id: plan, type: question, answer: select, options: [{ value: free }, { value: pro }, { value: team }] }
+  - { id: tags, type: question, answer: multi_select, options: [{ value: a }, { value: b }] }
+  - { id: age, type: question, answer: number }
+  - { id: ok, type: question, answer: boolean }
+  - { id: gate, type: match }
+  - { id: r1, type: result, label: one }
+  - { id: r2, type: result, label: two }
+${extra}
+edges:
+  - { from: start, to: plan }
+  - { from: plan, to: tags }
+  - { from: tags, to: age }
+  - { from: age, to: ok }
+  - { from: ok, to: gate }
+${edges}
+`;
+	const two = (when: string) => g(`  - { from: gate, to: r1, when: '${when}' }\n  - { from: gate, to: r2, when: else }`);
+	it('選択肢に無い値との比較はエラー', () => {
+		expect(errors(two('plan == "prp"'))[0]).toContain('「plan」の選択肢に "prp" はありません(選択肢: free / pro / team)');
+		expect(errors(two('"prp" != plan'))[0]).toContain('"prp" はありません');
+		expect(errors(two('tags contains "c"'))[0]).toContain('「tags」の選択肢に "c" はありません');
+		expect(errors(two('plan == "pro" && tags contains "a"'))).toEqual([]);
+	});
+	it('種類の合わない比較はエラー', () => {
+		expect(errors(two('age > "20"'))[0]).toContain('「age」は数値なので、"20" とは比べられません');
+		expect(errors(two('ok == "yes"'))[0]).toContain('はい/いいえ');
+		expect(errors(two('::region == 5'))[0]).toContain('「::region」は文字列');
+		expect(errors(two('::seats >= "3"'))[0]).toContain('「::seats」は数値');
+		expect(errors(two('$n == "2"'))[0]).toContain('「$n」は数値');
+		expect(errors(two('tags == "a"'))[0]).toContain('contains を使ってください');
+		expect(errors(two('plan contains "pro"'))[0]).toContain('== を使ってください');
+		expect(errors(two('age >= 20 && ok == true && ::region != "US" && $n < 2'))).toEqual([]);
+	});
+	it('数値の選択肢への大小比較は、選択肢に無い値でもよい', () => {
+		const t = `id: n
+version: '1'
+nodes:
+  - { id: start, type: start }
+  - { id: level, type: question, answer: select, options: [{ value: 1 }, { value: 2 }, { value: 3 }] }
+  - { id: gate, type: match }
+  - { id: r1, type: result, label: one }
+  - { id: r2, type: result, label: two }
+edges:
+  - { from: start, to: level }
+  - { from: level, to: gate }
+  - { from: gate, to: r1, when: 'WHEN' }
+  - { from: gate, to: r2, when: else }
+`;
+		expect(errors(t.replace('WHEN', 'level >= 2.5'))).toEqual([]);
+		expect(errors(t.replace('WHEN', 'level == 4'))[0]).toContain('選択肢に 4 はありません');
+	});
+	it('回答の種類を変えると、合わない入力チェックは消える', () => {
+		const t = `id: n
+version: '1'
+nodes:
+  - { id: start, type: start }
+  - { id: x, type: question, answer: number, min: 1, max: 9 }
+edges:
+  - { from: start, to: x }
+`;
+		const next = setNodeField(t, 'x', 'answer', 'text');
+		expect(next).not.toContain('min');
+		expect(errors(next)).toEqual([]);
+	});
+	it('加算の式・判定の文・割り込みの条件でも調べる', () => {
+		const c = g(
+			`  - { from: gate, to: c, when: else }\n  - { from: c, to: r1 }`,
+			`  - { id: c, type: count, var: n, by: 'plan == "gold" ? 1 : 0' }\n  - { id: i, type: interrupt, when: '$n >= "2"' }`
+		);
+		const es = errors(c);
+		expect(es.some((m) => m.includes('加算「c」') && m.includes('"gold" はありません'))).toBe(true);
+		expect(es.some((m) => m.includes('割り込み「i」') && m.includes('「$n」は数値'))).toBe(true);
+	});
+	it('else が無く、当てはまらない選択肢があれば注意する', () => {
+		const w = warnings(g(`  - { from: gate, to: r1, when: 'plan == "free"' }\n  - { from: gate, to: r2, when: 'plan == "pro"' }`));
+		expect(w.some((m) => m.includes('match「gate」: 「plan」が team のとき'))).toBe(true);
+		const b = warnings(g(`  - { from: gate, to: r1, when: 'ok' }`));
+		expect(b.some((m) => m.includes('「ok」が いいえ のとき'))).toBe(true);
+		const full = warnings(g(`  - { from: gate, to: r1, when: 'plan == "free"' }\n  - { from: gate, to: r2, when: 'plan != "free"' }`));
+		expect(full.some((m) => m.includes('どの線にも当てはまらず'))).toBe(false);
+	});
+});
+
+describe('テストケース: 入力チェックと today', () => {
+	it('min / max に合わない回答は失敗、数値にならない加算は知らせる', () => {
+		const car = parseSchema(readFileSync('src/lib/templates/car_insurance.yaml', 'utf8')).schema!;
+		const base = parseTests(readFileSync('src/lib/templates/car_insurance.tests.yaml', 'utf8')).tests[0];
+		const r = runTest(car, { ...base, answers: { ...base.answers, grade: 21, postal_code: '100-0001' }, expect: {} });
+		const bad = r.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.actual}`);
+		expect(bad).toEqual(['回答 postal_code: 100-0001: 入力の形式が正しくありません', '回答 grade: 21: 20 以下で入力してください']);
+		expect(parseTests('tests:\n  - { name: a, today: 2027/01/01 }').problems[0]).toContain('today は YYYY-MM-DD');
+		expect(parseTests('tests:\n  - { name: a, today: 2027-01-01 }').tests[0].today).toBe('2027-01-01');
 	});
 });

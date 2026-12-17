@@ -1,5 +1,5 @@
 import { isScalar, parseDocument } from 'yaml';
-import { collectRefs, ExprError, parseExpr, templateExprs, type Expr, type Ref } from './expr';
+import { collectRefs, evaluate, ExprError, parseExpr, templateExprs, type Expr, type Ref } from './expr';
 import type {
 	AnswerType,
 	EdgeDef,
@@ -233,16 +233,23 @@ export function parseSchema(text: string): ParseResult {
 		if (type === 'count') {
 			node.var = typeof n.var === 'string' ? n.var : undefined;
 			if (!node.var) err(`加算「${nid}」には var(増やす変数名)が必要です`, { node: nid });
-			if (typeof n.by === 'string') {
-				node.byText = n.by.trim();
+			// by は「足す量」、set は「入れる値」。どちらか一方だけ書ける
+			if (n.by !== undefined && n.set !== undefined) {
+				err(`加算「${nid}」: by と set は同時に書けません`, { node: nid });
+			}
+			const key = n.set !== undefined ? 'set' : 'by';
+			const src = n[key];
+			if (typeof src === 'string' || (key === 'set' && typeof src === 'number')) {
+				node.byText = String(src).trim();
+				node.assign = key === 'set';
 				try {
 					node.byExpr = parseExpr(node.byText);
 				} catch (ex) {
 					if (!(ex instanceof ExprError)) throw ex;
-					err(`加算「${nid}」: by の式「${node.byText}」が読めません。${ex.message}`, { node: nid });
+					err(`加算「${nid}」: ${key} の式「${node.byText}」が読めません。${ex.message}`, { node: nid });
 				}
-			} else if (n.by !== undefined && typeof n.by !== 'number') {
-				err(`加算「${nid}」の by は数値か式で指定してください`, { node: nid });
+			} else if (src !== undefined && typeof src !== 'number') {
+				err(`加算「${nid}」の ${key} は数値か式で指定してください`, { node: nid });
 			}
 			node.by = typeof n.by === 'number' ? n.by : 1;
 		}
@@ -272,10 +279,16 @@ export function parseSchema(text: string): ParseResult {
 					if (typeof o === 'string' || typeof o === 'number') {
 						options.push({ value: o, label: String(o) });
 					} else if (isRec(o) && (typeof o.value === 'string' || typeof o.value === 'number')) {
+						const data = isRec(o.data) ? Object.entries(o.data) : [];
+						if (o.data !== undefined && (!isRec(o.data) || data.some(([, v]) => !isScalarValue(v)))) {
+							err(`「${nid}」の選択肢「${o.value}」の data は「名前: 値」のマッピングにしてください`, { node: nid });
+						}
+						const scalars = data.filter((d): d is [string, Scalar] => isScalarValue(d[1]));
 						options.push({
 							value: o.value,
 							label: String(o.label ?? o.value),
-							...(typeof o.help === 'string' && { help: o.help })
+							...(typeof o.help === 'string' && { help: o.help }),
+							...(scalars.length > 0 && { data: Object.fromEntries(scalars) })
 						});
 					} else {
 						err(`「${nid}」の options に不正な要素があります`, { node: nid });
@@ -283,6 +296,32 @@ export function parseSchema(text: string): ParseResult {
 				}
 				if (!options.length) err(`「${nid}」には options が1つ以上必要です`, { node: nid });
 				node.options = options;
+			}
+			// 入力のチェック
+			for (const k of ['min', 'max'] as const) {
+				const v = n[k];
+				if (v === undefined) continue;
+				const ok =
+					node.answer === 'number'
+						? typeof v === 'number'
+						: node.answer === 'date' && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+				if (ok) node[k] = v as number | string;
+				else err(`「${nid}」の ${k} は、number の設問では数値、date の設問では YYYY-MM-DD で指定してください`, { node: nid });
+			}
+			if (typeof node.min === typeof node.max && node.min !== undefined && node.min > node.max!) {
+				err(`「${nid}」の min が max より大きくなっています`, { node: nid });
+			}
+			if (n.pattern !== undefined) {
+				if (node.answer !== 'text' || typeof n.pattern !== 'string') {
+					err(`「${nid}」の pattern は、text の設問に正規表現の文字列で指定してください`, { node: nid });
+				} else {
+					try {
+						new RegExp(n.pattern);
+						node.pattern = n.pattern;
+					} catch {
+						err(`「${nid}」の pattern「${n.pattern}」が正規表現として読めません`, { node: nid });
+					}
+				}
 			}
 		}
 		nodes.push(node);
@@ -442,12 +481,93 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		if (!fromStart.has(n.id)) warn(`「${n.id}」は start からも割り込みからもたどり着けません`, { node: n.id });
 	}
 
+	// --- 分岐の抜け。1 つの設問(選択・はい/いいえ)だけで分けている match は、全部の値を試せる
+	const nodeIds = new Set(byId.keys());
+	for (const n of schema.nodes) {
+		const outs = outEdges(schema, n.id);
+		if (n.type !== 'match' || !outs.length || outs.some((e) => e.isElse || !e.expr)) continue;
+		const refs = outs.flatMap((e) => collectRefs(e.expr!));
+		const q = byId.get(refs[0]?.name ?? '');
+		if (!q || q.type !== 'question' || refs.some((r) => r.kind !== 'bare' || r.prop || r.name !== q.id)) continue;
+		const values: Scalar[] | null =
+			q.answer === 'select' ? (q.options ?? []).map((o) => o.value) : q.answer === 'boolean' ? [true, false] : null;
+		const missed = (values ?? []).filter(
+			(v) => !outs.some((e) => evaluate(e.expr!, { answers: { [q.id]: v }, params: {}, nodeIds }))
+		);
+		if (missed.length) {
+			const names = missed.map((v) => (v === true ? 'はい' : v === false ? 'いいえ' : String(v))).join('、');
+			warn(
+				`match「${n.id}」: 「${q.id}」が ${names} のとき、どの線にも当てはまらず、そこで終了します。else の線を足すか、条件を見直してください`,
+				{ node: n.id }
+			);
+		}
+	}
+
+	// --- 比べている値の種類。書き間違い(選択肢に無い値、数値と文字列の比較)は、黙って「当てはまらない」になるので知らせる
+	type Kind = { t: 'number' | 'string' | 'boolean' | 'select' | 'multi' | 'other'; name?: string; values?: Scalar[] };
+	const PARAM_KIND = { text: 'string', number: 'number', boolean: 'boolean' } as const;
+	const ANSWER_KIND = { text: 'string', date: 'string', number: 'number', boolean: 'boolean', select: 'select', multi_select: 'multi' } as const;
+	const kindOf = (e: Expr): Kind => {
+		if (e.k === 'lit') return { t: typeof e.value as 'number' | 'string' | 'boolean' };
+		if (e.k === 'var') return { t: 'number', name: `$${e.name}` };
+		if (e.k === 'arith') return { t: 'number', name: '計算の結果' };
+		if (e.k === 'not' || e.k === 'logic' || e.k === 'cmp') return { t: 'boolean', name: '条件の結果' };
+		if (e.k === 'param' || (e.k === 'ref' && !byId.has(e.name))) {
+			const def = schema.params.find((x) => x.name === e.name);
+			return def ? { t: PARAM_KIND[def.type], name: `::${e.name}` } : { t: 'other' };
+		}
+		if (e.k !== 'ref' || e.prop) return { t: 'other' };
+		const q = byId.get(e.name);
+		if (q?.type !== 'question' || !q.answer) return { t: 'other' };
+		return { t: ANSWER_KIND[q.answer], name: e.name, values: q.options?.map((o) => o.value) };
+	};
+	const quote = (v: Scalar) => (typeof v === 'string' ? `"${v}"` : String(v));
+	const checkTypes = (e: Expr, where: string, at: Partial<Problem>) => {
+		if (e.k === 'not') return checkTypes(e.e, where, at);
+		if (e.k === 'call') return e.args.forEach((a) => checkTypes(a, where, at));
+		if (e.k === 'cond') return [e.c, e.a, e.b].forEach((x) => checkTypes(x, where, at));
+		if (e.k !== 'logic' && e.k !== 'cmp' && e.k !== 'arith') return;
+		checkTypes(e.l, where, at);
+		checkTypes(e.r, where, at);
+		if (e.k !== 'cmp') return;
+		// 片方が値そのもの(リテラル)のときだけ調べる
+		const [lit, other] = e.r.k === 'lit' ? [e.r, kindOf(e.l)] : e.l.k === 'lit' ? [e.l, kindOf(e.r)] : [null, null];
+		if (!lit || !other || other.t === 'other' || !other.name) return;
+		const v = lit.value;
+		if (other.t === 'select' || other.t === 'multi') {
+			if (other.t === 'multi' && e.op !== 'contains') {
+				err(`${where}: 「${other.name}」は複数選択なので「${e.op}」では比べられません。contains を使ってください`, at);
+			} else if (other.t === 'select' && e.op === 'contains') {
+				err(`${where}: 「${other.name}」は 1 つだけ選ぶ設問なので contains は使えません。== を使ってください`, at);
+			} else if ((e.op === '==' || e.op === '!=' || e.op === 'contains') && !other.values?.includes(v as never)) {
+				// 大小の比較(数値の選択肢に `level >= 2.5` など)は、選択肢に無い値でも意味がある
+				err(`${where}: 「${other.name}」の選択肢に ${quote(v)} はありません(選択肢: ${other.values?.join(' / ')})`, at);
+			}
+		} else if (typeof v !== other.t) {
+			const KIND_JA = { number: '数値', string: '文字列', boolean: 'はい/いいえ' };
+			err(`${where}: 「${other.name}」は${KIND_JA[other.t]}なので、${quote(v)} とは比べられません`, at);
+		}
+	};
+
 	// --- 式の参照チェック。設問は、式を使うノード(from)の上流にあるものだけ読める
 	const checkReads = (exprs: Expr[], from: string, where: string, at: Partial<Problem>) => {
 		const upstream = ancestors(schema, from);
 		for (const ref of exprs.flatMap((e) => collectRefs(e))) {
 			const node = checkRef(ref, where, at);
-			if (!node) continue;
+			const prop = ref.kind === 'bare' ? ref.prop : undefined;
+			if (!node) {
+				if (prop) err(`${where}: 「${ref.name}.${prop}」の「.${prop}」は、選択肢のある設問にだけ書けます`, at);
+				continue;
+			}
+			if (prop) {
+				// 選んだ選択肢の data を読む。欠けている選択肢があると、そのとき計算が黙って止まる
+				const missing = (node.options ?? []).filter((o) => o.data?.[prop] === undefined).map((o) => o.value);
+				if (!node.options) {
+					err(`${where}: 「${ref.name}.${prop}」の「${ref.name}」は選択肢のある設問(select / multi_select)ではありません`, at);
+				} else if (missing.length) {
+					err(`${where}: 「${ref.name}」の選択肢 ${missing.join('、')} に data の「${prop}」がありません`, at);
+				}
+			}
 			if (node.type !== 'question') {
 				err(`${where}: 「${ref.name}」は設問ではないので値を参照できません`, at);
 			} else if (!upstream.has(ref.name)) {
@@ -458,15 +578,22 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		}
 	};
 	for (const edge of schema.edges) {
-		if (edge.expr) checkReads([edge.expr], edge.from, `${edge.from} → ${edge.to}`, { edge: edge.index, node: edge.from });
+		if (!edge.expr) continue;
+		const where = `${edge.from} → ${edge.to}`;
+		const at = { edge: edge.index, node: edge.from };
+		checkReads([edge.expr], edge.from, where, at);
+		checkTypes(edge.expr, where, at);
 	}
 	for (const n of schema.nodes) {
-		const exprs = readExprs(n);
-		if (exprs.length) checkReads(exprs, n.id, `${KIND_NAME[n.type]}「${n.id}」`, { node: n.id });
+		const where = `${KIND_NAME[n.type]}「${n.id}」`;
+		const exprs = n.type === 'interrupt' && n.expr ? [n.expr] : readExprs(n);
+		// 割り込みの参照は上で調べてあるので、ここでは値の種類だけ
+		if (n.type !== 'interrupt' && exprs.length) checkReads(exprs, n.id, where, { node: n.id });
+		for (const e of exprs) checkTypes(e, where, { node: n.id });
 	}
 }
 
-const KIND_NAME: Partial<Record<NodeDef['type'], string>> = { count: '加算', result: '判定' };
+const KIND_NAME: Partial<Record<NodeDef['type'], string>> = { count: '加算', result: '判定', interrupt: '割り込み' };
 
 /** 加算の by と、判定の文中の {{ }} にある式(割り込みの when は別に調べる) */
 function readExprs(n: NodeDef): Expr[] {

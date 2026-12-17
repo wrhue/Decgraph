@@ -173,11 +173,12 @@ function rewriteWhens(doc: Document, rename: (ref: Ref) => string | null) {
 			const next = rewriteRefs(when, rename);
 			if (next !== when) e.set('when', next);
 		}
-		// 加算の by の式と、判定の文中の {{ }}
-		const by = e.get('by');
-		if (typeof by === 'string') {
-			const next = rewriteRefs(by, rename);
-			if (next !== by) e.set('by', next);
+		// 加算の by / set の式と、判定の文中の {{ }}
+		for (const key of ['by', 'set']) {
+			const src = e.get(key);
+			if (typeof src !== 'string') continue;
+			const next = rewriteRefs(src, rename);
+			if (next !== src) e.set(key, next);
 		}
 		for (const key of ['label', 'description']) {
 			const text = e.get(key);
@@ -227,6 +228,11 @@ export function setNodeField(text: string, id: string, key: NodeField, value: st
 		if (!node) return false;
 		if (value === null || value === '' || (key === 'required' && value === true)) node.delete(key);
 		else setNodeKey(doc, node, key, value);
+		// 回答の種類を変えたら、前の種類のための入力チェックは合わなくなるので消す
+		if (key === 'answer') {
+			const keep = value === 'text' ? ['pattern'] : [];
+			for (const k of ['min', 'max', 'pattern']) if (!keep.includes(k)) node.delete(k);
+		}
 		return true;
 	});
 }
@@ -235,7 +241,7 @@ export function setNodeField(text: string, id: string, key: NodeField, value: st
 export function setNodeOptions(
 	text: string,
 	id: string,
-	options: { value: string | number; label: string; help?: string }[] | null
+	options: { value: string | number; label: string; help?: string; data?: Record<string, unknown> }[] | null
 ): string {
 	return edit(text, (doc) => {
 		const node = nodeMap(doc, id);
@@ -244,12 +250,13 @@ export function setNodeOptions(
 			node.delete('options');
 			return true;
 		}
-		// GUI では help を編集しないが、YAML に書いてあれば消さずに残す
+		// GUI では help と data を編集しないが、YAML に書いてあれば消さずに残す
 		const seq = doc.createNode(
 			options.map((o) => ({
 				value: o.value,
 				...(o.label && o.label !== String(o.value) && { label: o.label }),
-				...(o.help && { help: o.help })
+				...(o.help && { help: o.help }),
+				...(o.data && Object.keys(o.data).length > 0 && { data: o.data })
 			}))
 		);
 		for (const item of seq.items) if (isMap(item)) item.flow = true;

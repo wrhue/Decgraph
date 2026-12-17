@@ -11,6 +11,8 @@ export interface Option {
 	label: string;
 	/** 選択肢の横の「?」にマウスを乗せると出る解説 */
 	help?: string;
+	/** 式から `設問id.データ名` で読める値(料金表など) */
+	data?: Record<string, Scalar>;
 }
 
 export interface ParamDef {
@@ -47,6 +49,12 @@ export interface NodeDef {
 	/** count のみ。by を式で書いたときの原文とそのパース結果。数値にならなければ増やさない */
 	byText?: string;
 	byExpr?: import('./expr').Expr;
+	/** count のみ。true なら set(式の値を変数に入れる)、そうでなければ by(式の値を足す) */
+	assign?: boolean;
+	/** question のみ。入力のチェック。min / max は number と date、pattern(正規表現・全体一致)は text */
+	min?: number | string;
+	max?: number | string;
+	pattern?: string;
 	/** interrupt のみ。割り込む条件(原文)とそのパース結果 */
 	when?: string;
 	expr?: import('./expr').Expr;

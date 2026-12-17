@@ -106,7 +106,7 @@
 			{#if node.type === 'count'}
 				<div class="label" title={node.label}>
 					{#if node.byText}
-						<code title={node.byText}>${node.var} += 式</code>{node.label ? ` ${node.label}` : ''}
+						<code title={node.byText}>${node.var} {node.assign ? '=' : '+='} 式</code>{node.label ? ` ${node.label}` : ''}
 					{:else}
 						<code>${node.var} {(node.by ?? 1) < 0 ? '−' : '+'}{Math.abs(node.by ?? 1)}</code>{node.label ? ` ${node.label}` : ''}
 					{/if}
