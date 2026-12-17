@@ -14,7 +14,9 @@
 		"prepare": "svelte-kit sync || echo ''",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-		"test": "vitest run"
+		"test": "vitest run",
+		"build:single": "SINGLE=1 vite build && node scripts/single-check.mjs",
+		"deploy": "vite build && wrangler deploy"
 	},
 	"devDependencies": {
 		"@sveltejs/adapter-static": "^4.0.1",
@@ -25,7 +27,8 @@
 		"svelte-check": "^4.7.8",
 		"typescript": "^6.0.3",
 		"vite": "^8.3.8",
-		"vitest": "^5.1.2"
+		"vitest": "^5.1.2",
+		"wrangler": "^4.175.0"
 	},
 	"dependencies": {
 		"@codemirror/commands": "^6.11.2",

@@ -1,0 +1,11 @@
+{
+	// Cloudflare Workers の静的アセットとして build/ を配信する(バックエンドなしの SPA)
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "decgraph",
+	"compatibility_date": "2026-12-01",
+	"assets": {
+		"directory": "./build",
+		// 知らないパスは index.html を返し、SvelteKit のルーターに任せる
+		"not_found_handling": "single-page-application"
+	}
+}

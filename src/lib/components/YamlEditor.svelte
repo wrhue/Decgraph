@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { yaml } from '@codemirror/lang-yaml';
-	import { HighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language';
+	import { indentUnit, syntaxHighlighting } from '@codemirror/language';
 	import { EditorState } from '@codemirror/state';
 	import {
 		EditorView,
@@ -11,24 +11,13 @@
 		keymap,
 		lineNumbers
 	} from '@codemirror/view';
-	import { tags as t } from '@lezer/highlight';
+	import { yamlHighlight } from '#lib/yaml-style.ts';
 	import { onMount } from 'svelte';
 
 	let { value = $bindable() }: { value: string } = $props();
 
 	let host: HTMLDivElement;
 	let view: EditorView | undefined;
-
-	// 明るい配色。キー・文字列・数値・コメントがひと目で区別できる程度に控えめに
-	const highlight = HighlightStyle.define([
-		{ tag: [t.propertyName, t.definition(t.propertyName)], color: '#1d4ed8' },
-		{ tag: [t.string, t.special(t.string), t.content], color: '#0f766e' },
-		{ tag: [t.number, t.bool, t.null], color: '#b45309' },
-		{ tag: t.keyword, color: '#7c3aed' },
-		{ tag: t.comment, color: '#94a3b8', fontStyle: 'italic' },
-		{ tag: [t.punctuation, t.separator, t.squareBracket, t.brace], color: '#94a3b8' },
-		{ tag: [t.labelName, t.meta, t.typeName], color: '#7c3aed' }
-	]);
 
 	const theme = EditorView.theme({
 		'&': { height: '100%', fontSize: '12.5px', backgroundColor: 'var(--surface)' },
@@ -63,7 +52,7 @@
 					EditorState.tabSize.of(2),
 					keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
 					yaml(),
-					syntaxHighlighting(highlight),
+					syntaxHighlighting(yamlHighlight),
 					theme,
 					EditorView.contentAttributes.of({ 'aria-label': 'スキーマYAML', spellcheck: 'false' }),
 					EditorView.updateListener.of((u) => {

@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { Background, BackgroundVariant, Controls, SvelteFlow, type Edge } from '@xyflow/svelte';
+	import { Background, BackgroundVariant, Controls, SvelteFlow } from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
 	import { layout, nodeSize } from '#lib/core/layout.ts';
 	import type { WalkResult } from '#lib/core/play.ts';
 	import { outEdges } from '#lib/core/schema.ts';
 	import type { Problem, Schema } from '#lib/core/types.ts';
+	import FlowEdge, { type FlowEdgeType } from './FlowEdge.svelte';
 	import FlowNode, { type FlowNodeType } from './FlowNode.svelte';
 	import MatchInspector from './MatchInspector.svelte';
 
@@ -26,6 +27,16 @@
 	} = $props();
 
 	const nodeTypes = { dg: FlowNode };
+	const edgeTypes = { dg: FlowEdge };
+	/** マウスが乗っている線の id */
+	let hovered = $state<string | null>(null);
+	const hoveredEdge = $derived(
+		hovered ? schema.edges.find((e) => `e${e.index}` === hovered) ?? null : null
+	);
+	function hover(id: string, on: boolean) {
+		if (on) hovered = id;
+		else if (hovered === id) hovered = null;
+	}
 	let selected = $state<string | null>(null);
 	const selectedMatch = $derived(
 		schema.nodes.find((n) => n.id === selected && n.type === 'match') ?? null
@@ -40,7 +51,7 @@
 	);
 
 	let nodes = $state.raw<FlowNodeType[]>([]);
-	let edges = $state.raw<Edge[]>([]);
+	let edges = $state.raw<FlowEdgeType[]>([]);
 
 	/**
 	 * 合流に入る線を、出どころのノードの横位置順に並べる(左のソケットに左からの線)。
@@ -89,6 +100,7 @@
 					state:
 						result?.current?.id === node.id ? 'current' : visited.has(node.id) ? 'visited' : 'idle',
 					problem: level(node.id),
+					linked: hoveredEdge?.from === node.id || hoveredEdge?.to === node.id,
 					width: w,
 					height: h,
 					inputs: (mergeInputs.get(node.id) ?? []).map((i) => ({ taken: taken.has(i) })),
@@ -105,16 +117,26 @@
 		edges = schema.edges.map((e) => {
 			const broken = problems.some((p) => p.edge === e.index && p.level === 'error');
 			const match = isMatch.has(e.from);
+			const id = `e${e.index}`;
+			const cls = [
+				broken ? 'broken' : taken.has(e.index) ? 'taken' : '',
+				e.isElse ? 'else' : '',
+				hovered === id ? 'hovered' : ''
+			]
+				.filter(Boolean)
+				.join(' ');
 			return {
-				id: `e${e.index}`,
+				id,
+				type: 'dg',
 				source: e.from,
 				sourceHandle: match ? `b${outEdges(schema, e.from).indexOf(e)}` : undefined,
 				target: e.to,
 				targetHandle: mergeInputs.has(e.to) ? `in${mergeInputs.get(e.to)!.indexOf(e.index)}` : undefined,
 				label: match ? (e.isElse ? 'それ以外' : (e.when ?? '?')) : undefined,
-				class: [broken ? 'broken' : taken.has(e.index) ? 'taken' : '', e.isElse ? 'else' : '']
-					.join(' ')
-					.trim(),
+				class: cls,
+				// 強調中の線は他の線より手前に描く
+				zIndex: hovered === id ? 1000 : 0,
+				data: { cls, onhover: (on: boolean) => hover(id, on) },
 				selectable: false,
 				deletable: false
 			};
@@ -128,6 +150,7 @@
 			bind:nodes
 			bind:edges
 			{nodeTypes}
+			{edgeTypes}
 			fitView
 			fitViewOptions={{ padding: 0.15 }}
 			forceColorMode="light"
@@ -172,7 +195,8 @@
 		--xy-controls-button-border-color-default: var(--line);
 		--xy-attribution-background-color-default: transparent;
 	}
-	.graph :global(.svelte-flow__edge-label) {
+	/* 線のラベル(条件)。ラベルは別の層に描かれるので、線と同じクラスを dg-label に付けている */
+	.graph :global(.dg-label) {
 		padding: 2px 8px;
 		border: 1px solid #f3dcb5;
 		border-radius: 999px;
@@ -181,25 +205,51 @@
 		font-family: var(--mono);
 		font-size: 10.5px;
 		box-shadow: var(--shadow-sm);
+		transition:
+			background 0.12s,
+			color 0.12s;
 	}
-	.graph :global(.svelte-flow__edge.else .svelte-flow__edge-label) {
+	.graph :global(.dg-label.else) {
 		border-color: var(--line);
 		background: var(--surface);
 		color: var(--muted);
 		font-family: var(--sans);
 	}
-	.graph :global(.svelte-flow__edge.taken path.svelte-flow__edge-path) {
-		stroke: var(--accent);
-		stroke-width: 2.6;
-	}
-	.graph :global(.svelte-flow__edge.taken .svelte-flow__edge-label) {
+	.graph :global(.dg-label.taken) {
 		border-color: var(--accent);
 		background: var(--accent);
 		color: #fff;
 	}
+	.graph :global(.svelte-flow__edge-path) {
+		transition:
+			stroke 0.12s,
+			stroke-width 0.12s;
+	}
+	.graph :global(.svelte-flow__edge.taken path.svelte-flow__edge-path) {
+		stroke: var(--accent);
+		stroke-width: 2.6;
+	}
 	.graph :global(.svelte-flow__edge.broken path.svelte-flow__edge-path) {
 		stroke: var(--danger);
 		stroke-dasharray: 5 4;
+	}
+
+	/* マウスが乗った線: 太く濃くし、ラベルも目立たせる */
+	.graph :global(.svelte-flow__edge.hovered path.svelte-flow__edge-path) {
+		stroke: #1e40af;
+		stroke-width: 3.4;
+		filter: drop-shadow(0 0 3px rgb(37 99 235 / 0.45));
+	}
+	.graph :global(.svelte-flow__edge.hovered) {
+		cursor: pointer;
+	}
+	.graph :global(.dg-label.hovered) {
+		z-index: 1001 !important;
+		border-color: #1e40af;
+		background: #1e40af;
+		color: #fff;
+		font-weight: 600;
+		box-shadow: 0 0 0 3px rgb(37 99 235 / 0.25), var(--shadow);
 	}
 	.graph :global(.svelte-flow__controls) {
 		overflow: hidden;

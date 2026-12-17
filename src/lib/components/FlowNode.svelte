@@ -15,6 +15,8 @@
 		/** 再生中の状態 */
 		state: 'idle' | 'visited' | 'current';
 		problem: 'error' | 'warning' | null;
+		/** マウスが乗っている線の端にあるノード */
+		linked: boolean;
 		width: number;
 		height: number;
 		/** match のみ。出力ソケットの並び */
@@ -50,6 +52,7 @@
 	class="node {node.type} {data.state}"
 	class:error={data.problem === 'error'}
 	class:warning={data.problem === 'warning'}
+	class:linked={data.linked}
 	style:width="{data.width}px"
 	style:height="{data.height}px"
 >
@@ -368,6 +371,16 @@
 	}
 	.node.match.error {
 		box-shadow: none;
+	}
+
+	/* マウスが乗っている線の両端 */
+	.node.linked:not(.match) {
+		border-color: #1e40af;
+		box-shadow: 0 0 0 3px rgb(37 99 235 / 0.2);
+	}
+	.node.match.linked .shape path {
+		stroke: #1e40af;
+		stroke-width: 2.2;
 	}
 
 	:global(.svelte-flow__node.selected) .node:not(.match) {

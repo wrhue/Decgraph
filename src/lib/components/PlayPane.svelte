@@ -10,6 +10,8 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { buildAnswerYaml, initialParams, type WalkResult } from '#lib/core/play.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
+	import FileCode from '@lucide/svelte/icons/file-code';
+	import AnswerYaml from './AnswerYaml.svelte';
 	import QuestionForm from './QuestionForm.svelte';
 
 	let {
@@ -56,9 +58,11 @@
 	};
 
 	const byId = $derived(new Map(schema?.nodes.map((n) => [n.id, n])));
+	/** 回答が進むたびに育っていく回答YAML(下に常時表示) */
 	const answerYaml = $derived(
-		schema && result && !result.current ? buildAnswerYaml(schema, params, result, new Date()) : ''
+		schema && result ? buildAnswerYaml(schema, params, result, new Date()) : ''
 	);
+	const finished = $derived(!!result && !result.current);
 	/** 回答を画面用の日本語にする。選択肢は value ではなく label を出す */
 	function show(id: string, v: Value): string {
 		if (v === null) return '(未回答)';
@@ -152,7 +156,6 @@
 							{#if result.outcome.description}<p>{result.outcome.description}</p>{/if}
 							<code class="outcome-id">{result.outcome.id}</code>
 						</div>
-						<h4 class="section-title yaml-title">回答YAML</h4>
 					{:else}
 						<div class="done">
 							<span class="badge ok"><CircleCheck size={24} /></span>
@@ -160,15 +163,6 @@
 							<p class="hint">すべての質問に回答しました。回答はYAMLとして保存できます。</p>
 						</div>
 					{/if}
-					<div class="card">
-						<pre class="yaml">{answerYaml}</pre>
-						<div class="actions">
-							<button class="btn" onclick={() => oncopy(answerYaml)}><Copy size={14} />コピー</button>
-							<button class="btn primary" onclick={() => onsave(answerYaml)}>
-								<Download size={14} />回答を保存
-							</button>
-						</div>
-					</div>
 				{/if}
 
 				{#if result.answered.length}
@@ -191,6 +185,29 @@
 			{/if}
 		</div>
 	</div>
+
+	<section class="dock">
+		<div class="dock-head">
+			<FileCode size={14} strokeWidth={2} />
+			<h3 class="dock-title">回答YAML</h3>
+			{#if result}
+				<span class="chip">{result.answered.length} 件{finished ? '・完了' : ''}</span>
+				<div class="dock-actions">
+					<button class="btn ghost" onclick={() => oncopy(answerYaml)}><Copy size={13} />コピー</button>
+					<button class="btn {finished ? 'primary' : 'ghost'}" onclick={() => onsave(answerYaml)}>
+						<Download size={13} />保存
+					</button>
+				</div>
+			{/if}
+		</div>
+		<div class="dock-body">
+			{#if result}
+				<AnswerYaml value={answerYaml} />
+			{:else}
+				<p class="hint dock-empty">回答をはじめると、ここに回答YAMLが1行ずつ育っていきます。</p>
+			{/if}
+		</div>
+	</section>
 </div>
 
 <style>
@@ -327,23 +344,47 @@
 		color: var(--muted);
 		font-size: 11px;
 	}
-	.yaml-title {
-		margin: 0 0 8px;
-	}
-	.yaml {
-		margin: 0 0 14px;
-		padding: 12px 14px;
-		overflow: auto;
-		border-radius: var(--radius);
-		background: var(--surface-2);
-		font-family: var(--mono);
-		font-size: 12px;
-		line-height: 1.6;
-	}
-	.actions {
+	/* 下に常時表示する回答YAML */
+	.dock {
 		display: flex;
-		justify-content: flex-end;
-		gap: 8px;
+		flex: 0 0 38%;
+		flex-direction: column;
+		min-height: 160px;
+		border-top: 1px solid var(--line);
+		background: var(--surface);
+	}
+	.dock-head {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		height: 38px;
+		padding: 0 10px 0 14px;
+		border-bottom: 1px solid var(--line);
+		color: var(--text-2);
+	}
+	.dock-title {
+		margin: 0;
+		font-size: 12.5px;
+		font-weight: 600;
+	}
+	.dock-actions {
+		display: flex;
+		gap: 4px;
+		margin-left: auto;
+	}
+	.dock-actions .btn {
+		height: 26px;
+		padding: 0 9px;
+		font-size: 12px;
+	}
+	.dock-body {
+		flex: 1;
+		min-height: 0;
+		background: var(--surface-2);
+	}
+	.dock-empty {
+		margin: 0;
+		padding: 14px;
 	}
 	.history-title {
 		margin: 26px 0 8px;

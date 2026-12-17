@@ -1,9 +1,10 @@
 <script lang="ts">
 	import '../app.css';
 	import favicon from '#lib/assets/favicon.svg';
-	import type { LayoutProps } from './$types';
+	import type { Snippet } from 'svelte';
 
-	let { children }: LayoutProps = $props();
+	// 単体HTML用のルート(src/routes-single)からも使うので、children だけを受け取る
+	let { children }: { children: Snippet } = $props();
 </script>
 
 <svelte:head>
