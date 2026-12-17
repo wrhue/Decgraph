@@ -436,3 +436,40 @@ export function paramUsage(schema: Schema, name: string): number {
 }
 
 export const hasErrors =(problems: Problem[]) => problems.some((p) => p.level === 'error');
+
+/** 変数かパラメーターの指定 */
+export interface NamedRef {
+	kind: 'var' | 'param';
+	name: string;
+}
+
+export interface RefUsers {
+	/** 値を書き換えるノード(変数を増やす count) */
+	writes: string[];
+	/** 条件で値を読むノード(match / interrupt) */
+	reads: string[];
+	/** 条件で値を読む match の枝(線の index) */
+	edges: number[];
+}
+
+/** 変数・パラメーターを使っているノードと線。変数は散らばりやすいので、図とパネルから探せるようにする */
+export function refUsers(schema: Schema, target: NamedRef): RefUsers {
+	const nodeIds = new Set(schema.nodes.map((n) => n.id));
+	const hits = (refs: ReturnType<typeof collectRefs>) =>
+		refs.some((r) =>
+			target.kind === 'var'
+				? r.kind === 'var' && r.name === target.name
+				: (r.kind === 'param' && r.name === target.name) ||
+					(r.kind === 'bare' && r.name === target.name && !nodeIds.has(r.name))
+		);
+	const writes = target.kind === 'var' ? schema.nodes.filter((n) => n.type === 'count' && n.var === target.name) : [];
+	const edges = schema.edges.filter((e) => e.expr && hits(collectRefs(e.expr)));
+	const reads = new Set(edges.map((e) => e.from));
+	for (const n of schema.nodes) if (n.type === 'interrupt' && n.expr && hits(collectRefs(n.expr))) reads.add(n.id);
+	// 並びは YAML のノード順にそろえる
+	return {
+		writes: writes.map((n) => n.id),
+		reads: schema.nodes.filter((n) => reads.has(n.id)).map((n) => n.id),
+		edges: edges.map((e) => e.index)
+	};
+}

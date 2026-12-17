@@ -3,7 +3,8 @@
 	import '@xyflow/svelte/dist/style.css';
 	import { layout, nodeSize } from '#lib/core/layout.ts';
 	import type { WalkResult } from '#lib/core/play.ts';
-	import { outEdges } from '#lib/core/schema.ts';
+	import { outEdges, type RefUsers } from '#lib/core/schema.ts';
+	import FlowFocus from './FlowFocus.svelte';
 	import type { Problem, Schema } from '#lib/core/types.ts';
 	import FlowEdge, { type FlowEdgeType } from './FlowEdge.svelte';
 	import FlowNode, { type FlowNodeType } from './FlowNode.svelte';
@@ -14,7 +15,11 @@
 		problems,
 		result,
 		onmove,
-		onwhen
+		onwhen,
+		onselect,
+		selected = $bindable(null),
+		spotlight = null,
+		focus = null
 	}: {
 		schema: Schema;
 		problems: Problem[];
@@ -24,6 +29,14 @@
 		onmove: (moved: { id: string; pos: [number, number] }[]) => void;
 		/** 条件ビルダーで when を書き換えたとき */
 		onwhen: (edgeIndex: number, when: string) => void;
+		/** ノードをクリックしたとき */
+		onselect?: (id: string) => void;
+		/** 選択中のノード */
+		selected?: string | null;
+		/** 注目中の変数・パラメーターを使っているノードと線。それ以外を薄くする */
+		spotlight?: RefUsers | null;
+		/** このノードたちが画面に収まるように動かす。seq を変えると同じノードでももう一度 */
+		focus?: { ids: string[]; seq: number } | null;
 	} = $props();
 
 	const nodeTypes = { dg: FlowNode };
@@ -37,7 +50,6 @@
 		if (on) hovered = id;
 		else if (hovered === id) hovered = null;
 	}
-	let selected = $state<string | null>(null);
 	const selectedMatch = $derived(
 		schema.nodes.find((n) => n.id === selected && n.type === 'match') ?? null
 	);
@@ -101,6 +113,13 @@
 						result?.current?.id === node.id ? 'current' : visited.has(node.id) ? 'visited' : 'idle',
 					problem: level(node.id),
 					linked: hoveredEdge?.from === node.id || hoveredEdge?.to === node.id,
+					spot: spotlight
+						? spotlight.writes.includes(node.id)
+							? 'write'
+							: spotlight.reads.includes(node.id)
+								? 'read'
+								: 'dim'
+						: null,
 					width: w,
 					height: h,
 					inputs: (mergeInputs.get(node.id) ?? []).map((i) => ({ taken: taken.has(i) })),
@@ -121,7 +140,8 @@
 			const cls = [
 				broken ? 'broken' : taken.has(e.index) ? 'taken' : '',
 				e.isElse ? 'else' : '',
-				hovered === id ? 'hovered' : ''
+				hovered === id ? 'hovered' : '',
+				spotlight ? (spotlight.edges.includes(e.index) ? 'spot' : 'dim') : ''
 			]
 				.filter(Boolean)
 				.join(' ');
@@ -156,7 +176,10 @@
 			forceColorMode="light"
 			minZoom={0.2}
 			nodesConnectable={false}
-			onnodeclick={({ node }) => (selected = node.id)}
+			onnodeclick={({ node }) => {
+				selected = node.id;
+				onselect?.(node.id);
+			}}
 			onpaneclick={() => (selected = null)}
 			onnodedragstop={({ nodes: moved }) =>
 				onmove(
@@ -168,6 +191,7 @@
 		>
 			<Background variant={BackgroundVariant.Lines} gap={24} />
 			<Controls showLock={false} />
+			<FlowFocus {focus} />
 		</SvelteFlow>
 	{/key}
 
@@ -232,6 +256,23 @@
 	.graph :global(.svelte-flow__edge.broken path.svelte-flow__edge-path) {
 		stroke: var(--danger);
 		stroke-dasharray: 5 4;
+	}
+
+	/* 変数・パラメーターの注目中: 使っていない線を薄く、条件で読んでいる線を強調 */
+	.graph :global(.svelte-flow__edge.dim) {
+		opacity: 0.18;
+	}
+	.graph :global(.dg-label.dim) {
+		opacity: 0.25;
+	}
+	.graph :global(.svelte-flow__edge.spot path.svelte-flow__edge-path) {
+		stroke: #0e7490;
+		stroke-width: 2.8;
+	}
+	.graph :global(.dg-label.spot) {
+		border-color: #0e7490;
+		background: #0e7490;
+		color: #fff;
 	}
 
 	/* マウスが乗った線: 太く濃くし、ラベルも目立たせる */

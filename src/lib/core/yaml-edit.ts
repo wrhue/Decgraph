@@ -168,3 +168,14 @@ function rewriteWhens(doc: Document, rename: (ref: Ref) => string | null) {
 		if (next !== when) e.set('when', next);
 	}
 }
+
+/** nodes の中で id のノードが書かれている範囲(文字位置)。見つからなければ null */
+export function locateNode(text: string, id: string): { from: number; to: number } | null {
+	const doc = parseDocument(text);
+	const nodes = doc.get('nodes');
+	if (!isSeq(nodes)) return null;
+	for (const n of nodes.items) {
+		if (isMap(n) && String(n.get('id')) === id && n.range) return { from: n.range[0], to: n.range[1] };
+	}
+	return null;
+}

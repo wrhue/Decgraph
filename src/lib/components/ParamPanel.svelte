@@ -1,8 +1,11 @@
 <script lang="ts">
 	import Plus from '@lucide/svelte/icons/plus';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import Variable from '@lucide/svelte/icons/variable';
-	import { paramUsage, UID_RE, VERSION_RE } from '#lib/core/schema.ts';
+	import { paramUsage, refUsers, UID_RE, VERSION_RE, type NamedRef } from '#lib/core/schema.ts';
+	import FindButton from './FindButton.svelte';
+	import UsageList from './UsageList.svelte';
 	import type { ParamDef, Schema } from '#lib/core/types.ts';
 	import type { ParamFields } from '#lib/core/yaml-edit.ts';
 	import { PARAM_LABEL } from '#lib/labels.ts';
@@ -14,7 +17,10 @@
 		onrename,
 		onadd,
 		onupdate,
-		onremove
+		onremove,
+		spotlight,
+		onspot,
+		onpick
 	}: {
 		schema: Schema;
 		onfield: (key: 'title' | 'version' | 'strict', value: string | boolean | null) => void;
@@ -22,7 +28,16 @@
 		onadd: (f: ParamFields) => void;
 		onupdate: (oldName: string, f: ParamFields) => void;
 		onremove: (name: string) => void;
+		/** 図で注目中の変数・パラメーター */
+		spotlight: NamedRef | null;
+		/** 注目する(同じものをもう一度押すと解除) */
+		onspot: (target: NamedRef) => void;
+		/** 一覧のノードを選んだとき */
+		onpick: (id: string) => void;
 	} = $props();
+
+	const isSpot = (kind: NamedRef['kind'], name: string) =>
+		spotlight?.kind === kind && spotlight.name === name;
 
 	let open = $state<string | null>(null);
 
@@ -150,6 +165,11 @@
 						onupdate={update(p)}
 						onremove={() => onremove(p.name)}
 						{nameProblem}
+						{schema}
+						users={refUsers(schema, { kind: 'param', name: p.name })}
+						spotted={isSpot('param', p.name)}
+						onspot={() => onspot({ kind: 'param', name: p.name })}
+						{onpick}
 					/>
 				{:else}
 					<li class="empty">
@@ -164,13 +184,25 @@
 				<h3 class="section-title vars-title">変数</h3>
 				<p class="hint">
 					グラフの中だけで使う数です。加算ノードを通ると増え、分岐や割り込みの条件で <code>$名前</code> と書いて使います。
+					<span class="find-hint"><ScanSearch size={12} />を押すと、使っているノードを図で探せます。</span>
 				</p>
 				<ul class="vars">
 					{#each schema.vars as v (v.name)}
-						<li>
-							<code>${v.name}</code>
-							<span class="var-label">{v.label ?? ''}</span>
-							<span class="var-default">初期値 {v.default}</span>
+						{@const users = refUsers(schema, { kind: 'var', name: v.name })}
+						<li class:spotted={isSpot('var', v.name)}>
+							<div class="var-head">
+								<code>${v.name}</code>
+								<span class="var-label">{v.label ?? ''}</span>
+								<span class="var-default">初期値 {v.default}</span>
+								<FindButton
+									count={users.writes.length + users.reads.length}
+									active={isSpot('var', v.name)}
+									onclick={() => onspot({ kind: 'var', name: v.name })}
+								/>
+							</div>
+							{#if isSpot('var', v.name)}
+								<UsageList {schema} {users} {onpick} />
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -257,14 +289,25 @@
 		list-style: none;
 	}
 	.vars li {
-		display: grid;
-		grid-template-columns: auto 1fr auto;
-		align-items: center;
-		gap: 8px;
-		padding: 7px 10px;
 		border: 1px solid var(--line);
 		border-radius: 8px;
 		font-size: 12px;
+	}
+	.vars li.spotted {
+		border-color: #0e7490;
+		box-shadow: 0 0 0 3px rgb(14 116 144 / 0.15);
+	}
+	.var-head {
+		display: grid;
+		grid-template-columns: auto 1fr auto auto;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px 6px 10px;
+	}
+	.find-hint {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
 	}
 	.vars code {
 		color: #0e7490;

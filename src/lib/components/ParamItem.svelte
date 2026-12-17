@@ -1,7 +1,10 @@
 <script lang="ts">
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import type { ParamDef, ParamType, Scalar } from '#lib/core/types.ts';
+	import type { RefUsers } from '#lib/core/schema.ts';
+	import type { ParamDef, ParamType, Scalar, Schema } from '#lib/core/types.ts';
+	import FindButton from './FindButton.svelte';
+	import UsageList from './UsageList.svelte';
 	import type { ParamFields } from '#lib/core/yaml-edit.ts';
 	import { PARAM_LABEL } from '#lib/labels.ts';
 
@@ -12,7 +15,12 @@
 		ontoggle,
 		onupdate,
 		onremove,
-		nameProblem
+		nameProblem,
+		schema,
+		users,
+		spotted,
+		onspot,
+		onpick
 	}: {
 		param: ParamDef;
 		/** このパラメーターを条件に使っている分岐の数 */
@@ -22,6 +30,13 @@
 		onupdate: (f: ParamFields) => void;
 		onremove: () => void;
 		nameProblem: (name: string, current: string) => string | null;
+		schema: Schema;
+		/** このパラメーターを使っているノード */
+		users: RefUsers;
+		/** 図で注目中か */
+		spotted: boolean;
+		onspot: () => void;
+		onpick: (id: string) => void;
 	} = $props();
 
 	const fields = (patch: Partial<ParamFields>): ParamFields => ({
@@ -66,7 +81,8 @@
 	}
 </script>
 
-<li class="item" class:open>
+<li class="item" class:open class:spotted>
+	<div class="head">
 	<button class="summary" onclick={ontoggle} aria-expanded={open}>
 		<i class="pin {param.type}" title={PARAM_LABEL[param.type]}></i>
 		<span class="names">
@@ -78,6 +94,11 @@
 		</span>
 		<span class="chev"><ChevronRight size={14} /></span>
 	</button>
+	<FindButton count={users.writes.length + users.reads.length} active={spotted} onclick={onspot} />
+	</div>
+	{#if spotted}
+		<UsageList {schema} {users} {onpick} />
+	{/if}
 
 	{#if open}
 		<div class="details">
@@ -175,11 +196,21 @@
 		border-color: #c7d7fb;
 		box-shadow: 0 0 0 3px var(--accent-softer);
 	}
-	.summary {
+	.item.spotted {
+		border-color: #0e7490;
+		box-shadow: 0 0 0 3px rgb(14 116 144 / 0.15);
+	}
+	.head {
 		display: flex;
 		align-items: center;
+		padding-right: 8px;
+	}
+	.summary {
+		display: flex;
+		flex: 1;
+		align-items: center;
 		gap: 8px;
-		width: 100%;
+		min-width: 0;
 		padding: 8px 10px;
 		border: none;
 		border-radius: var(--radius);

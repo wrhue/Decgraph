@@ -14,7 +14,7 @@
 	import Graph from '#lib/components/Graph.svelte';
 	import PlayPane from '#lib/components/PlayPane.svelte';
 	import { walk } from '#lib/core/play.ts';
-	import { hasErrors, parseSchema } from '#lib/core/schema.ts';
+	import { hasErrors, parseSchema, refUsers, type NamedRef } from '#lib/core/schema.ts';
 	import type { Value } from '#lib/core/types.ts';
 	import {
 		addParam,
@@ -22,6 +22,7 @@
 		renameGraph,
 		setEdgeWhen,
 		setGraphField,
+		locateNode,
 		setNodePos,
 		updateParam
 	} from '#lib/core/yaml-edit.ts';
@@ -43,6 +44,39 @@
 	const warnCount = $derived(problems.length - errorCount);
 	let showYaml = $state(true);
 	let showProblems = $state(false);
+
+	// --- 図とYAMLの行き来
+	let selectedNode = $state<string | null>(null);
+	let reveal = $state.raw<{ from: number; to: number; seq: number } | null>(null);
+	let focus = $state.raw<{ ids: string[]; seq: number } | null>(null);
+	let seq = 0;
+	/** ノードの書かれているYAMLの行へ飛ぶ(YAML欄が畳まれていたら開く) */
+	function revealNode(id: string) {
+		const at = locateNode(yamlText, id);
+		if (!at) return;
+		showYaml = true;
+		reveal = { ...at, seq: ++seq };
+	}
+	/** 一覧から選んだノードを、図でも選んで画面に収め、YAMLでも表示する */
+	function pickNode(id: string) {
+		selectedNode = id;
+		focus = { ids: [id], seq: ++seq };
+		revealNode(id);
+	}
+
+	// --- 変数・パラメーターの注目(使っているノードを図で光らせる)
+	let spotlight = $state.raw<NamedRef | null>(null);
+	const spotUsers = $derived(schema && spotlight ? refUsers(schema, spotlight) : null);
+	function spot(target: NamedRef) {
+		if (spotlight?.kind === target.kind && spotlight.name === target.name) {
+			spotlight = null;
+			return;
+		}
+		spotlight = target;
+		if (!schema) return;
+		const u = refUsers(schema, target);
+		focus = { ids: [...u.writes, ...u.reads], seq: ++seq };
+	}
 
 	// --- 再生
 	let started = $state(false);
@@ -129,6 +163,7 @@
 
 <svelte:window
 	onkeydown={(e) => {
+		if (e.key === 'Escape' && spotlight) spotlight = null;
 		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
 			e.preventDefault();
 			save();
@@ -198,6 +233,9 @@
 				onadd={(f) => (yamlText = addParam(yamlText, f))}
 				onupdate={(oldName, f) => (yamlText = updateParam(yamlText, oldName, f))}
 				onremove={(name) => (yamlText = removeParam(yamlText, name))}
+				{spotlight}
+				onspot={spot}
+				onpick={pickNode}
 			/>
 		{:else}
 			<aside class="side-empty">
@@ -225,6 +263,10 @@
 								yamlText = moved.reduce((text, m) => setNodePos(text, m.id, m.pos), yamlText);
 							}}
 							onwhen={(index, when) => (yamlText = setEdgeWhen(yamlText, index, when))}
+							onselect={revealNode}
+							bind:selected={selectedNode}
+							spotlight={spotUsers}
+							{focus}
 						/>
 					{:else}
 						<div class="empty">
@@ -268,7 +310,7 @@
 					</ul>
 				{/if}
 				{#if showYaml}
-					<div class="code"><YamlEditor bind:value={yamlText} /></div>
+					<div class="code"><YamlEditor bind:value={yamlText} {reveal} /></div>
 				{/if}
 			</div>
 		</section>

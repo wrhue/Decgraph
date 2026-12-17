@@ -17,6 +17,8 @@
 		problem: 'error' | 'warning' | null;
 		/** マウスが乗っている線の端にあるノード */
 		linked: boolean;
+		/** 注目中の変数・パラメーターとの関係。write = 書き換える、read = 条件で読む、dim = 無関係 */
+		spot: 'write' | 'read' | 'dim' | null;
 		width: number;
 		height: number;
 		/** match のみ。出力ソケットの並び */
@@ -53,6 +55,10 @@
 	class:error={data.problem === 'error'}
 	class:warning={data.problem === 'warning'}
 	class:linked={data.linked}
+	class:spot-write={data.spot === 'write'}
+	class:spot-read={data.spot === 'read'}
+	class:dim={data.spot === 'dim'}
+	title={node.type === 'question' ? undefined : node.id}
 	style:width="{data.width}px"
 	style:height="{data.height}px"
 >
@@ -71,6 +77,10 @@
 		<Handle type="target" position={Position.Top} />
 	{/if}
 
+	{#if data.spot === 'write' || data.spot === 'read'}
+		<span class="spot-tag">{data.spot === 'write' ? '書き換え' : '読み取り'}</span>
+	{/if}
+
 	{#if isMatch}
 		<!-- 左右がとがった六角形。とがり具合は幅によらず一定 -->
 		<svg class="shape" viewBox="0 0 {data.width} {data.height}" aria-hidden="true">
@@ -82,7 +92,8 @@
 		<span class="icon"><kind.icon size={isMatch ? 15 : 14} strokeWidth={2} /></span>
 		<div class="text">
 			<div class="head">
-				<span class="id">{node.id}</span>
+				<!-- 条件式から参照するのは設問だけなので、uid は設問にだけ出す(他はマウスを乗せると見える) -->
+				{#if node.type === 'question'}<span class="id">{node.id}</span>{/if}
 				<span class="kind">{kind.label}</span>
 			</div>
 			{#if node.type === 'count'}
@@ -430,6 +441,42 @@
 	}
 	.node.match.error {
 		box-shadow: none;
+	}
+
+	/* 変数・パラメーターの注目 */
+	.node.dim {
+		opacity: 0.28;
+	}
+	.node.spot-write:not(.match),
+	.node.spot-read:not(.match) {
+		box-shadow: 0 0 0 4px rgb(14 116 144 / 0.25);
+	}
+	.node.spot-write:not(.match) {
+		border-color: #0e7490;
+	}
+	.node.spot-read:not(.match) {
+		border-color: #7c3aed;
+		box-shadow: 0 0 0 4px rgb(124 58 237 / 0.22);
+	}
+	.node.match.spot-read .shape path {
+		stroke: #7c3aed;
+		stroke-width: 2.6;
+	}
+	.spot-tag {
+		position: absolute;
+		top: -9px;
+		right: 10px;
+		z-index: 2;
+		padding: 0 7px;
+		border-radius: 999px;
+		background: #0e7490;
+		color: #fff;
+		font-size: 10px;
+		font-weight: 600;
+		line-height: 17px;
+	}
+	.node.spot-read .spot-tag {
+		background: #7c3aed;
 	}
 
 	/* マウスが乗っている線の両端 */

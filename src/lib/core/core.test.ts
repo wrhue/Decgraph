@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluate, ExprError, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
 import { buildAnswerYaml, checkAnswer, initialParams, walk } from './play';
-import { hasErrors, paramUsage, parseSchema } from './schema';
+import { hasErrors, paramUsage, parseSchema, refUsers } from './schema';
 import type { Value } from './types';
 import {
 	addParam,
@@ -13,7 +13,8 @@ import {
 	setEdgeWhen,
 	setGraphField,
 	setNodePos,
-	updateParam
+	updateParam,
+	locateNode
 } from './yaml-edit';
 
 const sample = readFileSync(new URL('../templates/survey.yaml', import.meta.url), 'utf8');
@@ -487,6 +488,27 @@ describe('判定・合流ノードとライセンス判定テンプレート', (
 		const r = walk(sc, {}, { q: 'x' }, 100);
 		expect(r.visited).toEqual(['start', 'q', 'c', 'i', 'done']);
 		expect(r.interruptedBy).toBe('i');
+	});
+
+	it('変数・パラメーターを使っているノードを探せる', () => {
+		const u = refUsers(s, { kind: 'var', name: 'special' });
+		expect(u.writes).toEqual(['c_overseas', 'c_affiliates', 'c_large_npo', 'c_joint', 'c_agency']);
+		expect(u.reads).toEqual(['special_case']);
+		expect(u.edges).toEqual([]);
+		const p = refUsers(s, { kind: 'param', name: 'region' });
+		expect(p.writes).toEqual([]);
+		expect(p.reads).toEqual(['region_gate', 'startup_gate', 'gov_gate']);
+		expect(p.edges).toHaveLength(3);
+		expect(refUsers(s, { kind: 'param', name: 'campaign' }).reads).toEqual(['deployment_gate']);
+	});
+
+	it('ノードが書かれているYAMLの範囲を求められる', () => {
+		const at = locateNode(licenseText, 'special_case')!;
+		const chunk = licenseText.slice(at.from, at.to);
+		expect(chunk.startsWith('id: special_case')).toBe(true);
+		expect(chunk).toContain("when: '$special >= 2'");
+		expect(chunk).not.toContain('edges');
+		expect(locateNode(licenseText, 'nope')).toBeNull();
 	});
 
 	it('$変数は名前変更で書き換えられない', () => {
