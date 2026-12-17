@@ -1,5 +1,5 @@
 import { isScalar, parseDocument } from 'yaml';
-import { collectRefs, ExprError, parseExpr, type Ref } from './expr';
+import { collectRefs, ExprError, parseExpr, templateExprs, type Expr, type Ref } from './expr';
 import type {
 	AnswerType,
 	EdgeDef,
@@ -225,11 +225,24 @@ export function parseSchema(text: string): ParseResult {
 		if (type === 'result' && !node.label) {
 			err(`判定「${nid}」には label(判定の名前)が必要です`, { node: nid });
 		}
+		if (type === 'result') {
+			for (const t of templateExprs(`${node.label ?? ''}\n${node.description ?? ''}`)) {
+				if (t.error) err(`判定「${nid}」: {{ ${t.src} }} が読めません。${t.error}`, { node: nid });
+			}
+		}
 		if (type === 'count') {
 			node.var = typeof n.var === 'string' ? n.var : undefined;
 			if (!node.var) err(`加算「${nid}」には var(増やす変数名)が必要です`, { node: nid });
-			if (n.by !== undefined && typeof n.by !== 'number') {
-				err(`加算「${nid}」の by は数値で指定してください`, { node: nid });
+			if (typeof n.by === 'string') {
+				node.byText = n.by.trim();
+				try {
+					node.byExpr = parseExpr(node.byText);
+				} catch (ex) {
+					if (!(ex instanceof ExprError)) throw ex;
+					err(`加算「${nid}」: by の式「${node.byText}」が読めません。${ex.message}`, { node: nid });
+				}
+			} else if (n.by !== undefined && typeof n.by !== 'number') {
+				err(`加算「${nid}」の by は数値か式で指定してください`, { node: nid });
 			}
 			node.by = typeof n.by === 'number' ? n.by : 1;
 		}
@@ -429,24 +442,37 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		if (!fromStart.has(n.id)) warn(`「${n.id}」は start からも割り込みからもたどり着けません`, { node: n.id });
 	}
 
-	// --- 条件式の参照チェック
-	for (const edge of schema.edges) {
-		if (!edge.expr) continue;
-		const at = { edge: edge.index, node: edge.from };
-		const where = `${edge.from} → ${edge.to}`;
-		const upstream = ancestors(schema, edge.from);
-		for (const ref of collectRefs(edge.expr)) {
+	// --- 式の参照チェック。設問は、式を使うノード(from)の上流にあるものだけ読める
+	const checkReads = (exprs: Expr[], from: string, where: string, at: Partial<Problem>) => {
+		const upstream = ancestors(schema, from);
+		for (const ref of exprs.flatMap((e) => collectRefs(e))) {
 			const node = checkRef(ref, where, at);
 			if (!node) continue;
 			if (node.type !== 'question') {
 				err(`${where}: 「${ref.name}」は設問ではないので値を参照できません`, at);
 			} else if (!upstream.has(ref.name)) {
-				err(`${where}: 「${ref.name}」は「${edge.from}」の上流にありません`, at);
-			} else if (schema.strict && entries.some((id) => reachable(schema, id, ref.name).has(edge.from))) {
-				err(`${where}: 「${ref.name}」を通らずに「${edge.from}」へ来る経路があります(strict モード)`, at);
+				err(`${where}: 「${ref.name}」は「${from}」の上流にありません`, at);
+			} else if (schema.strict && entries.some((id) => reachable(schema, id, ref.name).has(from))) {
+				err(`${where}: 「${ref.name}」を通らずに「${from}」へ来る経路があります(strict モード)`, at);
 			}
 		}
+	};
+	for (const edge of schema.edges) {
+		if (edge.expr) checkReads([edge.expr], edge.from, `${edge.from} → ${edge.to}`, { edge: edge.index, node: edge.from });
 	}
+	for (const n of schema.nodes) {
+		const exprs = readExprs(n);
+		if (exprs.length) checkReads(exprs, n.id, `${KIND_NAME[n.type]}「${n.id}」`, { node: n.id });
+	}
+}
+
+const KIND_NAME: Partial<Record<NodeDef['type'], string>> = { count: '加算', result: '判定' };
+
+/** 加算の by と、判定の文中の {{ }} にある式(割り込みの when は別に調べる) */
+function readExprs(n: NodeDef): Expr[] {
+	if (n.type === 'count') return n.byExpr ? [n.byExpr] : [];
+	if (n.type !== 'result') return [];
+	return templateExprs(`${n.label ?? ''}\n${n.description ?? ''}`).flatMap((t) => (t.expr ? [t.expr] : []));
 }
 
 export const hasErrors = (problems: Problem[]) => problems.some((p) => p.level === 'error');
@@ -460,7 +486,7 @@ export interface NamedRef {
 export interface RefUsers {
 	/** 値を書き換えるノード(変数を増やす count) */
 	writes: string[];
-	/** 条件で値を読むノード(match / interrupt) */
+	/** 値を読むノード(match / interrupt の条件、加算の by の式、判定の文中の {{ }}) */
 	reads: string[];
 	/** 条件で値を読む match の枝(線の index) */
 	edges: number[];
@@ -479,7 +505,10 @@ export function refUsers(schema: Schema, target: NamedRef): RefUsers {
 	const writes = target.kind === 'var' ? schema.nodes.filter((n) => n.type === 'count' && n.var === target.name) : [];
 	const edges = schema.edges.filter((e) => e.expr && hits(collectRefs(e.expr)));
 	const reads = new Set(edges.map((e) => e.from));
-	for (const n of schema.nodes) if (n.type === 'interrupt' && n.expr && hits(collectRefs(n.expr))) reads.add(n.id);
+	for (const n of schema.nodes) {
+		const exprs = n.type === 'interrupt' && n.expr ? [n.expr] : readExprs(n);
+		if (exprs.some((e) => hits(collectRefs(e)))) reads.add(n.id);
+	}
 	// 並びは YAML のノード順にそろえる
 	return {
 		writes: writes.map((n) => n.id),

@@ -9,7 +9,7 @@
 	import Play from '@lucide/svelte/icons/play';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import { buildAnswerYaml, initialParams, type WalkResult } from '#lib/core/play.ts';
+	import { buildAnswerYaml, initialParams, outcomeText, type WalkResult } from '#lib/core/play.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import Zap from '@lucide/svelte/icons/zap';
@@ -162,13 +162,15 @@
 					{#if result.outcome}
 						<div class="outcome">
 							<span class="eyebrow"><BadgeCheck size={15} />判定結果</span>
-							<h3>{result.outcome.label}</h3>
+							<h3>{outcomeText(schema, params, result, result.outcome.label)}</h3>
 							{#if result.interruptedBy}
 								<p class="interrupted">
 									<Zap size={13} />割り込み「{byId.get(result.interruptedBy)?.label ?? result.interruptedBy}」により、残りの質問を省いて判定しました
 								</p>
 							{/if}
-							{#if result.outcome.description}<p>{result.outcome.description}</p>{/if}
+							{#if result.outcome.description}
+								<p class="outcome-desc">{outcomeText(schema, params, result, result.outcome.description)}</p>
+							{/if}
 							<code class="outcome-id">{result.outcome.id}</code>
 						</div>
 					{:else}
@@ -360,6 +362,10 @@
 		margin: 8px 0 0;
 		color: var(--text-2);
 		line-height: 1.7;
+	}
+	/* 見積もりの内訳など、改行した説明はそのまま改行して見せる */
+	.outcome .outcome-desc {
+		white-space: pre-line;
 	}
 	.outcome .interrupted {
 		display: flex;

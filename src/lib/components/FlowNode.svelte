@@ -105,7 +105,11 @@
 			</div>
 			{#if node.type === 'count'}
 				<div class="label" title={node.label}>
-					<code>${node.var} {(node.by ?? 1) < 0 ? '−' : '+'}{Math.abs(node.by ?? 1)}</code>{node.label ? ` ${node.label}` : ''}
+					{#if node.byText}
+						<code title={node.byText}>${node.var} += 式</code>{node.label ? ` ${node.label}` : ''}
+					{:else}
+						<code>${node.var} {(node.by ?? 1) < 0 ? '−' : '+'}{Math.abs(node.by ?? 1)}</code>{node.label ? ` ${node.label}` : ''}
+					{/if}
 				</div>
 			{:else if node.type === 'interrupt'}
 				<div class="label" title={node.label}>{node.label ?? '条件を満たしたら即ここへ'}</div>

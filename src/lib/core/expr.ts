@@ -1,15 +1,21 @@
-// match の条件式。比較・論理演算・括弧だけの小さな言語。
+// 条件式・計算式。比較・論理演算・四則演算・「? :」・括弧だけの小さな言語。
+// match の条件のほか、加算ノードの by と、判定の文中の {{ }} でも使う。
 //
+//   cond    := or ('?' cond ':' cond)?
 //   or      := and ('||' and)*
 //   and     := not ('&&' not)*
 //   not     := '!' not | cmp
-//   cmp     := primary (('==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains') primary)?
-//   primary := 数値 | 文字列 | true | false | 参照 | '(' or ')'
+//   cmp     := sum (('==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains') sum)?
+//   sum     := term (('+' | '-') term)*
+//   term    := unary (('*' | '/') unary)*
+//   unary   := '-' unary | primary
+//   primary := 数値 | 文字列 | true | false | 参照 | '(' cond ')'
 //   参照    := uid | '::' name | graphid '::' name | '$' 変数名
 
 import type { Scalar, Value } from './types';
 
 export type CmpOp = '==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains';
+export type ArithOp = '+' | '-' | '*' | '/';
 export const CMP_OPS: CmpOp[] = ['==', '!=', '>', '>=', '<', '<=', 'contains'];
 
 export type Expr =
@@ -22,7 +28,11 @@ export type Expr =
 	| { k: 'var'; name: string }
 	| { k: 'not'; e: Expr }
 	| { k: 'logic'; op: '&&' | '||'; l: Expr; r: Expr }
-	| { k: 'cmp'; op: CmpOp; l: Expr; r: Expr };
+	| { k: 'cmp'; op: CmpOp; l: Expr; r: Expr }
+	/** 四則演算。数値どうしのときだけ値になり、それ以外(未回答を含む)は null */
+	| { k: 'arith'; op: ArithOp; l: Expr; r: Expr }
+	/** c ? a : b */
+	| { k: 'cond'; c: Expr; a: Expr; b: Expr };
 
 export type Ref =
 	| { kind: 'bare'; name: string }
@@ -38,7 +48,7 @@ type Tok =
 	| { t: 'var'; v: string }
 	| { t: 'op'; v: string };
 
-const OPS = ['::', '==', '!=', '>=', '<=', '&&', '||', '>', '<', '!', '(', ')'];
+const OPS = ['::', '==', '!=', '>=', '<=', '&&', '||', '>', '<', '!', '(', ')', '+', '-', '*', '/', '?', ':'];
 const WORD_HINTS: Record<string, string> = { and: '&&', or: '||', not: '!' };
 
 function tokenize(src: string): Tok[] {
@@ -50,7 +60,8 @@ function tokenize(src: string): Tok[] {
 			i++;
 			continue;
 		}
-		const num = /^-?\d+(\.\d+)?/.exec(src.slice(i));
+		// 負の数は単項の「-」として読む(「grade -6」を「grade」と「-6」に分けないため)
+		const num = /^\d+(\.\d+)?/.exec(src.slice(i));
 		if (num) {
 			toks.push({ t: 'num', v: Number(num[0]) });
 			i += num[0].length;
@@ -101,6 +112,15 @@ export function parseExpr(src: string): Expr {
 	const isOp = (v: string) => peek()?.t === 'op' && peek()?.v === v;
 	const show = (t: Tok | undefined) => (t ? `「${t.v}」` : '式の終わり');
 
+	function cond(): Expr {
+		const c = or();
+		if (!isOp('?')) return c;
+		p++;
+		const a = cond();
+		if (!isOp(':')) throw new ExprError(`「? :」の「:」が必要ですが ${show(peek())} があります`);
+		p++;
+		return { k: 'cond', c, a, b: cond() };
+	}
 	function or(): Expr {
 		let l = and();
 		while (isOp('||')) {
@@ -125,7 +145,7 @@ export function parseExpr(src: string): Expr {
 		return cmp();
 	}
 	function cmp(): Expr {
-		const l = primary();
+		const l = sum();
 		const t = peek();
 		const op =
 			t?.t === 'op' && (CMP_OPS as string[]).includes(t.v)
@@ -135,7 +155,33 @@ export function parseExpr(src: string): Expr {
 					: null;
 		if (!op) return l;
 		p++;
-		return { k: 'cmp', op, l, r: primary() };
+		return { k: 'cmp', op, l, r: sum() };
+	}
+	function sum(): Expr {
+		let l = term();
+		while (isOp('+') || isOp('-')) {
+			const op = peek()!.v as ArithOp;
+			p++;
+			l = { k: 'arith', op, l, r: term() };
+		}
+		return l;
+	}
+	function term(): Expr {
+		let l = unary();
+		while (isOp('*') || isOp('/')) {
+			const op = peek()!.v as ArithOp;
+			p++;
+			l = { k: 'arith', op, l, r: unary() };
+		}
+		return l;
+	}
+	function unary(): Expr {
+		if (!isOp('-')) return primary();
+		p++;
+		const e = unary();
+		return e.k === 'lit' && typeof e.value === 'number'
+			? { k: 'lit', value: -e.value }
+			: { k: 'arith', op: '-', l: { k: 'lit', value: 0 }, r: e };
 	}
 	function primary(): Expr {
 		const t = peek();
@@ -144,7 +190,7 @@ export function parseExpr(src: string): Expr {
 		if (t.t === 'num' || t.t === 'str') return { k: 'lit', value: t.v };
 		if (t.t === 'var') return { k: 'var', name: t.v };
 		if (t.t === 'op' && t.v === '(') {
-			const e = or();
+			const e = cond();
 			if (!isOp(')')) throw new ExprError(`「)」が必要ですが ${show(peek())} があります`);
 			p++;
 			return e;
@@ -171,7 +217,7 @@ export function parseExpr(src: string): Expr {
 		return t.v;
 	}
 
-	const e = or();
+	const e = cond();
 	if (p < toks.length) {
 		const t = toks[p];
 		if (t.t === 'id' && WORD_HINTS[t.v]) {
@@ -198,12 +244,52 @@ export function collectRefs(e: Expr, out: Ref[] = []): Ref[] {
 			break;
 		case 'logic':
 		case 'cmp':
+		case 'arith':
 			collectRefs(e.l, out);
 			collectRefs(e.r, out);
+			break;
+		case 'cond':
+			collectRefs(e.c, out);
+			collectRefs(e.a, out);
+			collectRefs(e.b, out);
 			break;
 	}
 	return out;
 }
+
+/** 文中の {{ 式 }} */
+const TEMPLATE = /\{\{(.+?)\}\}/g;
+
+/** 文中の {{ 式 }} をすべて読む。読めない式は error に入れる */
+export function templateExprs(text: string): { src: string; expr?: Expr; error?: string }[] {
+	return [...text.matchAll(TEMPLATE)].map((m) => {
+		try {
+			return { src: m[1].trim(), expr: parseExpr(m[1]) };
+		} catch (ex) {
+			if (!(ex instanceof ExprError)) throw ex;
+			return { src: m[1].trim(), error: ex.message };
+		}
+	});
+}
+
+/** 文中の {{ 式 }} を計算した値に置き換える。数値は四捨五入して 3 桁ごとに区切る */
+export function fillTemplate(text: string, s: Scope): string {
+	return text.replace(TEMPLATE, (_, src: string) => {
+		let v: Value;
+		try {
+			v = calc(parseExpr(src), s);
+		} catch {
+			return '?';
+		}
+		if (typeof v === 'number') return Math.round(v).toLocaleString('ja-JP');
+		if (v === null) return '—';
+		return Array.isArray(v) ? v.join('、') : String(v);
+	});
+}
+
+/** 文中の {{ 式 }} の中だけ参照を書き換える */
+export const rewriteTemplateRefs = (text: string, rename: (ref: Ref) => string | null) =>
+	text.replace(TEMPLATE, (_, src: string) => `{{${rewriteRefs(src, rename)}}}`);
 
 /**
  * 条件式の中の参照だけを書き換える(文字列リテラルの中は触らない)。
@@ -267,7 +353,8 @@ export interface Scope {
 	vars?: Record<string, number>;
 }
 
-function valueOf(e: Expr, s: Scope): Value {
+/** 式の値を求める。条件(比較・論理)は true / false になる */
+export function calc(e: Expr, s: Scope): Value {
 	switch (e.k) {
 		case 'lit':
 			return e.value;
@@ -277,6 +364,15 @@ function valueOf(e: Expr, s: Scope): Value {
 			return s.params[e.name] ?? null;
 		case 'var':
 			return s.vars?.[e.name] ?? null;
+		case 'arith': {
+			const l = calc(e.l, s);
+			const r = calc(e.r, s);
+			if (typeof l !== 'number' || typeof r !== 'number') return null;
+			if (e.op === '/') return r === 0 ? null : l / r;
+			return e.op === '+' ? l + r : e.op === '-' ? l - r : l * r;
+		}
+		case 'cond':
+			return evaluate(e.c, s) ? calc(e.a, s) : calc(e.b, s);
 		default:
 			return evaluate(e, s);
 	}
@@ -312,8 +408,8 @@ export function evaluate(e: Expr, s: Scope): boolean {
 				? evaluate(e.l, s) && evaluate(e.r, s)
 				: evaluate(e.l, s) || evaluate(e.r, s);
 		case 'cmp':
-			return compare(e.op, valueOf(e.l, s), valueOf(e.r, s));
+			return compare(e.op, calc(e.l, s), calc(e.r, s));
 		default:
-			return valueOf(e, s) === true;
+			return calc(e, s) === true;
 	}
 }

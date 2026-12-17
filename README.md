@@ -40,7 +40,10 @@ npm run dev
 テンプレートは [src/lib/templates/](src/lib/templates/) にあり、ヘッダーの「テンプレート」から開けます。
 
 - [license.yaml](src/lib/templates/license.yaml): 架空ソフトのライセンス判定(起動時に開く)。法人の人数、NPO の種類、教育機関の用途などで複雑に分岐し、合流ノードで束ねて 6 種類の判定に行き着く
+- [car_insurance.yaml](src/lib/templates/car_insurance.yaml): 自動車保険の申込書(架空)。項目は 29 問と多く、分岐は 2 か所だけ。最後に加算ノードを順に通って架空の保険料を計算し、判定ノードに見積もりを表示する
 - [survey.yaml](src/lib/templates/survey.yaml): 年齢や趣味で分岐する小さなアンケート
+
+金額などの計算には、加算ノードの `by` に式(四則演算と `条件 ? A : B`)を書き、判定の文に `{{ $変数 }}` と書きます。
 
 判定(`result`)ノードにたどり着くと、回答画面に判定結果が表示され、回答YAMLの `_meta.result` にその id が入ります。
 

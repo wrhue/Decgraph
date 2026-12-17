@@ -1,0 +1,343 @@
+# 自動車保険の申込書(架空)
+#
+# 実在の保険会社・商品・保険料とは関係ありません。
+# 項目は多いが、分岐は 2 か所だけ(今の保険があるか、車両保険をつけるか)。
+# 最後に加算ノードを順に通り、変数 $premium に架空の保険料を積み上げる。
+# 加算の by には式を書ける(四則演算と「条件 ? はい : いいえ」)。
+# 判定の文中の {{ 式 }} は、計算した値に置き換えて表示する。
+id: car_insurance
+version: 2026.12
+title: 自動車保険 申込書(架空)
+strict: false
+
+params:
+  web_discount:
+    type: boolean
+    default: true
+    label: インターネット契約割引の対象
+
+vars:
+  premium:
+    default: 0
+    label: 年間保険料(円)
+
+nodes:
+  - id: start
+    type: start
+
+  # ---------------------------------------------------------------- 契約者
+  - id: holder_name
+    type: question
+    label: 契約者のお名前
+    answer: text
+  - id: holder_kana
+    type: question
+    label: 契約者のお名前(フリガナ)
+    answer: text
+  - id: holder_birth
+    type: question
+    label: 契約者の生年月日
+    answer: date
+  - id: postal_code
+    type: question
+    label: 郵便番号
+    description: ハイフンなしの 7 桁で入力してください。
+    answer: text
+  - id: address
+    type: question
+    label: ご住所
+    help: 保険証券をお送りする住所です。車の保管場所と違う場合も、ご自宅の住所を入力してください。
+    answer: text
+  - id: phone
+    type: question
+    label: 電話番号
+    help: 事故のときに連絡がつく番号をおすすめします。
+    answer: text
+  - id: email
+    type: question
+    label: メールアドレス
+    required: false
+    answer: text
+
+  # ---------------------------------------------------------------- 運転する人
+  - id: license_color
+    type: question
+    label: 主に運転する人の免許証の色は?
+    help: 免許証の有効期限の欄の帯の色です。ゴールド免許は、5 年以上無事故・無違反の人に交付されます。ゴールド免許なら保険料が 12% 安くなります。
+    answer: select
+    options:
+      - { value: gold, label: ゴールド }
+      - { value: blue, label: ブルー }
+      - { value: green, label: グリーン, help: 免許を取って 3 年未満の人の色です。 }
+  - id: driver_age
+    type: question
+    label: 主に運転する人の年齢は?
+    answer: number
+  - id: driver_scope
+    type: question
+    label: 運転する人の範囲は?
+    help: 範囲を狭くするほど保険料は安くなります。範囲の外の人が運転して起きた事故は補償されません。
+    answer: select
+    options:
+      - { value: self, label: 本人のみ }
+      - { value: couple, label: 本人と配偶者 }
+      - { value: family, label: 家族, help: 本人・配偶者・同居の親族・別居の未婚の子です。 }
+      - { value: any, label: 限定しない, help: 友人など、誰が運転しても補償されます。 }
+  - id: age_limit
+    type: question
+    label: 運転する人の年齢条件は?
+    help: 運転する人のうち、いちばん若い人の年齢に合わせて選んでください。条件より若い人が運転して起きた事故は補償されません。
+    answer: select
+    options:
+      - { value: all, label: 年齢を問わない }
+      - { value: a21, label: 21 歳以上 }
+      - { value: a26, label: 26 歳以上 }
+      - { value: a35, label: 35 歳以上 }
+
+  # ---------------------------------------------------------------- 車
+  - id: car_maker
+    type: question
+    label: 車のメーカー
+    answer: text
+  - id: car_model
+    type: question
+    label: 車名(型式)
+    help: 車検証の「車名」と「型式」の欄に書いてあります。
+    answer: text
+  - id: plate
+    type: question
+    label: 登録番号(ナンバー)
+    description: '例: 品川 300 あ 12-34'
+    answer: text
+  - id: car_class
+    type: question
+    label: 車の種類は?
+    answer: select
+    options:
+      - { value: kei, label: 軽自動車 }
+      - { value: compact, label: コンパクトカー }
+      - { value: sedan, label: セダン }
+      - { value: minivan, label: ミニバン }
+      - { value: suv, label: SUV }
+      - { value: sports, label: スポーツカー }
+  - id: usage
+    type: question
+    label: 主な使い方は?
+    answer: select
+    options:
+      - { value: leisure, label: 日常・レジャー }
+      - { value: commute, label: 通勤・通学, help: 週 5 日以上、または月 15 日以上、通勤・通学に使う場合です。 }
+      - { value: business, label: 業務, help: 営業回りや配達など、仕事のために使う場合です。 }
+  - id: mileage
+    type: question
+    label: 1 年間に走る距離は?
+    help: 迷ったら、前回の車検からの走行距離を年数で割ってみてください。
+    answer: select
+    options:
+      - { value: m3000, label: '3,000 km 以下' }
+      - { value: m5000, label: '5,000 km 以下' }
+      - { value: m10000, label: '10,000 km 以下' }
+      - { value: over, label: '10,000 km を超える' }
+
+  # ---------------------------------------------------------------- 今の保険(分岐 1)
+  - id: has_prev
+    type: question
+    label: 今、自動車保険に入っていますか?
+    help: 他社の保険からの乗り換えも「はい」です。初めて入る場合は 6 等級から始まります。
+    answer: boolean
+  - id: prev_gate
+    type: match
+  - id: grade
+    type: question
+    label: 今の保険の等級は?(1〜20)
+    help: ノンフリート等級のことで、保険証券に書いてあります。事故がなければ毎年 1 等級ずつ上がり、等級が高いほど保険料が安くなります。
+    answer: number
+  - id: accidents
+    type: question
+    label: この 1 年間に、保険を使った事故は何件ありましたか?
+    help: 保険を使った事故 1 件につき、次の契約の等級が原則 3 つ下がり、保険料が上がります。
+    answer: number
+
+  # ---------------------------------------------------------------- 補償(分岐 2)
+  - id: property_limit
+    type: question
+    label: 対物賠償(相手の車や物への補償)の上限は?
+    help: 相手の車・建物・お店の商品などを壊したときの補償です。高級車や店舗との事故では賠償額が 1 億円を超えることもあるため、無制限が一般的です。
+    answer: select
+    options:
+      - { value: unlimited, label: 無制限 }
+      - { value: limit_30m, label: '3,000 万円' }
+      - { value: limit_10m, label: '1,000 万円' }
+  - id: injury
+    type: question
+    label: 人身傷害(自分や同乗者のけがへの補償)の上限は?
+    help: 過失の割合にかかわらず、治療費や休業中の収入などを補償します。
+    answer: select
+    options:
+      - { value: unlimited, label: 無制限 }
+      - { value: limit_50m, label: '5,000 万円' }
+      - { value: limit_30m, label: '3,000 万円' }
+      - { value: none, label: つけない }
+  - id: vehicle_type
+    type: question
+    label: 車両保険(自分の車の修理代の補償)をつけますか?
+    answer: select
+    options:
+      - { value: general, label: 一般型, help: 単独事故・当て逃げ・いたずらまで、ほぼすべての事故を補償します。 }
+      - { value: economy, label: エコノミー型, help: 車同士の事故や盗難・災害などに限って補償します。単独事故は補償しません。 }
+      - { value: none, label: つけない }
+  - id: vehicle_gate
+    type: match
+  - id: deductible
+    type: question
+    label: 車両保険の免責金額(自己負担額)は?
+    help: 車両保険を使うとき、修理代のうち自分で払う金額です。免責金額を高くすると保険料が安くなります。
+    answer: select
+    options:
+      - { value: d0, label: 0 円(自己負担なし) }
+      - { value: d5, label: 5 万円 }
+      - { value: d10, label: 10 万円 }
+  - id: lawyer
+    type: question
+    label: 弁護士費用特約をつけますか?
+    help: もらい事故(こちらに過失がない事故)では、保険会社が示談交渉を代わりにできません。そのときの弁護士への相談・依頼の費用を、300 万円まで補償します。年 3,200 円です。
+    answer: boolean
+  - id: liability
+    type: question
+    label: 個人賠償責任特約をつけますか?
+    help: 自転車で人にけがをさせた、マンションで下の階を水浸しにした、など、車以外の日常の事故の賠償を補償します。年 1,800 円です。
+    answer: boolean
+  - id: rental
+    type: question
+    label: 事故のときの代車特約をつけますか?
+    help: 事故で車を修理している間のレンタカー代を、1 日 5,000 円・30 日まで補償します。年 4,500 円です。
+    answer: boolean
+
+  # ---------------------------------------------------------------- 契約
+  - id: start_date
+    type: question
+    label: 保険を始める日は?
+    help: 今の保険から乗り換える場合は、今の保険が終わる日を選ぶと、補償の空白ができません。
+    answer: date
+  - id: payment
+    type: question
+    label: 保険料の払い方は?
+    answer: select
+    options:
+      - { value: annual, label: 年払い(一括) }
+      - { value: monthly, label: 月払い, help: 年払いより 5% 高くなります。 }
+
+  # ---------------------------------------------------------------- 保険料の計算(上から順に積み上げる)
+  - id: p_base
+    type: count
+    var: premium
+    label: 車の種類による基本保険料
+    by: 'car_class == "kei" ? 32000 : car_class == "compact" ? 38000 : car_class == "sedan" ? 45000 : car_class == "minivan" ? 48000 : car_class == "suv" ? 50000 : 62000'
+  - id: p_coverage
+    type: count
+    var: premium
+    label: 対物賠償と人身傷害
+    by: '(property_limit == "unlimited" ? 6000 : property_limit == "limit_30m" ? 3000 : 1500) + (injury == "unlimited" ? 14000 : injury == "limit_50m" ? 11000 : injury == "limit_30m" ? 9000 : 0)'
+  - id: p_vehicle
+    type: count
+    var: premium
+    label: 車両保険(免責金額で変わる)
+    by: 'vehicle_type == "general" ? (deductible == "d0" ? 42000 : deductible == "d5" ? 33000 : 27000) : vehicle_type == "economy" ? (deductible == "d0" ? 24000 : deductible == "d5" ? 19000 : 15000) : 0'
+  - id: p_usage
+    type: count
+    var: premium
+    label: 使い方と走行距離
+    by: '$premium * ((usage == "business" ? 0.15 : usage == "commute" ? 0.05 : 0) + (mileage == "m3000" ? -0.08 : mileage == "m5000" ? -0.04 : mileage == "m10000" ? 0 : 0.06))'
+  - id: p_driver
+    type: count
+    var: premium
+    label: 運転する人の年齢条件・範囲・年齢
+    by: '$premium * ((age_limit == "all" ? 0.8 : age_limit == "a21" ? 0.35 : age_limit == "a26" ? 0 : -0.05) + (driver_scope == "self" ? -0.08 : driver_scope == "couple" ? -0.05 : driver_scope == "family" ? 0 : 0.05) + (driver_age >= 70 ? 0.2 : 0))'
+  - id: p_grade
+    type: count
+    var: premium
+    label: 等級と事故歴(初めてなら 6 等級)
+    by: '$premium * (has_prev ? (grade - 6) * -0.035 + accidents * 0.12 : 0.1)'
+  - id: p_gold
+    type: count
+    var: premium
+    label: ゴールド免許割引(12%)
+    by: 'license_color == "gold" ? $premium * -0.12 : 0'
+  - id: p_riders
+    type: count
+    var: premium
+    label: 特約(弁護士費用・個人賠償・代車)
+    by: '(lawyer ? 3200 : 0) + (liability ? 1800 : 0) + (rental ? 4500 : 0)'
+  - id: p_web
+    type: count
+    var: premium
+    label: インターネット契約割引(1 万円)
+    by: '::web_discount ? -10000 : 0'
+  - id: p_monthly
+    type: count
+    var: premium
+    label: 月払い(5%)
+    by: 'payment == "monthly" ? $premium * 0.05 : 0'
+
+  # ---------------------------------------------------------------- 見積もり
+  - id: quote
+    type: result
+    label: 'お見積もり: 年額 {{ $premium }} 円'
+    description: |-
+      お支払い: {{ payment == "monthly" ? "月払い" : "年払い" }}(1 回あたり {{ payment == "monthly" ? $premium / 12 : $premium }} 円)
+      等級: {{ has_prev ? grade : 6 }} 等級 / 免許証: {{ license_color == "gold" ? "ゴールド(12% 割引)" : "ゴールド以外" }}
+      車両保険: {{ vehicle_type == "general" ? "一般型" : vehicle_type == "economy" ? "エコノミー型" : "なし" }} / 免責金額: {{ vehicle_type == "none" ? "—" : deductible == "d0" ? "0 円" : deductible == "d5" ? "5 万円" : "10 万円" }}
+      弁護士費用特約: {{ lawyer ? "あり" : "なし" }} / 個人賠償責任特約: {{ liability ? "あり" : "なし" }} / 代車特約: {{ rental ? "あり" : "なし" }}
+      架空の計算式による見積もりです。実在の保険料とは関係ありません。
+
+edges:
+  - { from: start, to: holder_name }
+  - { from: holder_name, to: holder_kana }
+  - { from: holder_kana, to: holder_birth }
+  - { from: holder_birth, to: postal_code }
+  - { from: postal_code, to: address }
+  - { from: address, to: phone }
+  - { from: phone, to: email }
+  - { from: email, to: license_color }
+  - { from: license_color, to: driver_age }
+  - { from: driver_age, to: driver_scope }
+  - { from: driver_scope, to: age_limit }
+  - { from: age_limit, to: car_maker }
+  - { from: car_maker, to: car_model }
+  - { from: car_model, to: plate }
+  - { from: plate, to: car_class }
+  - { from: car_class, to: usage }
+  - { from: usage, to: mileage }
+  - { from: mileage, to: has_prev }
+
+  # 分岐 1: 今の保険があれば等級と事故歴を聞く
+  - { from: has_prev, to: prev_gate }
+  - { from: prev_gate, to: grade, when: 'has_prev' }
+  - { from: prev_gate, to: property_limit, when: else }
+  - { from: grade, to: accidents }
+  - { from: accidents, to: property_limit }
+
+  # 分岐 2: 車両保険をつけるなら免責金額を聞く
+  - { from: property_limit, to: injury }
+  - { from: injury, to: vehicle_type }
+  - { from: vehicle_type, to: vehicle_gate }
+  - { from: vehicle_gate, to: deductible, when: 'vehicle_type != "none"' }
+  - { from: vehicle_gate, to: lawyer, when: else }
+  - { from: deductible, to: lawyer }
+  - { from: lawyer, to: liability }
+  - { from: liability, to: rental }
+  - { from: rental, to: start_date }
+  - { from: start_date, to: payment }
+
+  # 保険料の計算
+  - { from: payment, to: p_base }
+  - { from: p_base, to: p_coverage }
+  - { from: p_coverage, to: p_vehicle }
+  - { from: p_vehicle, to: p_usage }
+  - { from: p_usage, to: p_driver }
+  - { from: p_driver, to: p_grade }
+  - { from: p_grade, to: p_gold }
+  - { from: p_gold, to: p_riders }
+  - { from: p_riders, to: p_web }
+  - { from: p_web, to: p_monthly }
+  - { from: p_monthly, to: quote }

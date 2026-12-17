@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { evaluate } from './expr';
+import { calc, evaluate, fillTemplate } from './expr';
 import type { NodeDef, ParamDef, Scalar, Schema, Value } from './types';
 
 export interface WalkResult {
@@ -62,7 +62,10 @@ export function walk(
 			res.values[node.id] = answers[node.id] ?? null;
 		}
 		if (node.type === 'count' && node.var) {
-			res.vars[node.var] = (res.vars[node.var] ?? 0) + (node.by ?? 1);
+			const by = node.byExpr
+				? calc(node.byExpr, { answers: res.values, params, nodeIds, vars: res.vars })
+				: (node.by ?? 1);
+			res.vars[node.var] = (res.vars[node.var] ?? 0) + (typeof by === 'number' ? by : 0);
 			// 変数が変わったら割り込みを YAML の順に調べ、最初に条件を満たしたものへ即座に跳ぶ(1回だけ)
 			if (!res.interruptedBy) {
 				const hit = interrupts.find((n) =>
@@ -89,6 +92,18 @@ export function walk(
 		node = byId.get(edge.to);
 	}
 	return res;
+}
+
+/** 判定の文(label / description)の {{ 式 }} を、たどり着いた時点の回答・変数で埋める */
+export function outcomeText(
+	schema: Schema,
+	params: Record<string, Value>,
+	result: WalkResult,
+	text: string | undefined
+): string {
+	if (!text) return '';
+	const nodeIds = new Set(schema.nodes.map((n) => n.id));
+	return fillTemplate(text, { answers: result.values, params, nodeIds, vars: result.vars });
 }
 
 export function isEmpty(v: Value | undefined): boolean {

@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { evaluate, ExprError, parseExpr, rewriteRefs, type Scope } from './expr';
+import { calc, evaluate, ExprError, fillTemplate, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
-import { buildAnswerYaml, checkAnswer, initialParams, walk } from './play';
+import { buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk } from './play';
 import { hasErrors, parseSchema, refUsers } from './schema';
 import type { Value } from './types';
 import {
@@ -72,7 +72,7 @@ describe('条件式', () => {
 	});
 
 	it('構文エラー', () => {
-		for (const src of ['age >', 'age = 3', 'age > 3 and x', '(age > 3', 'age > 3 )', '"abc', 'a + 1', '']) {
+		for (const src of ['age >', 'age = 3', 'age > 3 and x', '(age > 3', 'age > 3 )', '"abc', 'a +', 'a ? 1', '']) {
 			expect(() => parseExpr(src), src).toThrow(ExprError);
 		}
 	});
@@ -669,5 +669,88 @@ edges:
 		const t = readFileSync('src/lib/templates/license.yaml', 'utf8');
 		const q = parseSchema(t).schema!.nodes.find((n) => n.id === 'usage_type')!;
 		expect(q.options?.find((o) => o.value === 'personal')?.help).toContain('個人事業主');
+	});
+});
+
+describe('計算(四則演算・? :・加算の式・判定の {{ }})', () => {
+	const scope = (answers: Record<string, Value>, vars: Record<string, number> = {}): Scope => ({
+		answers,
+		params: {},
+		nodeIds: new Set(Object.keys(answers)),
+		vars
+	});
+	const val = (src: string, answers: Record<string, Value> = {}, vars: Record<string, number> = {}) =>
+		calc(parseExpr(src), scope(answers, vars));
+
+	it('四則演算は掛け算・割り算が先で、未回答や 0 での割り算は null', () => {
+		expect(val('1 + 2 * 3')).toBe(7);
+		expect(val('(1 + 2) * 3')).toBe(9);
+		expect(val('10 - 4 - 3')).toBe(3);
+		expect(val('grade -6', { grade: 10 })).toBe(4);
+		expect(val('-x * 2', { x: 3 })).toBe(-6);
+		expect(val('x + 1', { x: null })).toBeNull();
+		expect(val('1 / 0')).toBeNull();
+		expect(val('"a" + 1')).toBeNull();
+	});
+	it('「? :」は右から結びつき、条件で使える', () => {
+		expect(val('c == "a" ? 1 : c == "b" ? 2 : 3', { c: 'b' })).toBe(2);
+		expect(val('c == "a" ? 1 : c == "b" ? 2 : 3', { c: 'z' })).toBe(3);
+		expect(val('f ? "あり" : "なし"', { f: false })).toBe('なし');
+		expect(evaluate(parseExpr('age + 1 > 20'), scope({ age: 20 }))).toBe(true);
+		expect(val('$p * 0.5', {}, { p: 100 })).toBe(50);
+	});
+	it('文中の {{ }} を埋める。数値は四捨五入して区切る', () => {
+		expect(fillTemplate('年額 {{ $p }} 円 / {{ x ? "あり" : "なし" }}', scope({ x: true }, { p: 12345.6 }))).toBe(
+			'年額 12,346 円 / あり'
+		);
+		expect(fillTemplate('{{ y }}', scope({ y: null }))).toBe('—');
+	});
+
+	const src = `id: c
+version: '1'
+vars: { total: { default: 0 } }
+nodes:
+  - { id: start, type: start }
+  - { id: n, type: question, answer: number }
+  - { id: add, type: count, var: total, by: 'n * 100 + $total' }
+  - { id: done, type: result, label: '合計 {{ $total }} 円', description: '{{ n }} 個' }
+edges:
+  - { from: start, to: n }
+  - { from: n, to: add }
+  - { from: add, to: done }
+`;
+	it('加算の by に式を書ける。判定の文は回答と変数で埋まる', () => {
+		const sc = parseSchema(src).schema!;
+		const r = walk(sc, {}, { n: 3 }, 9);
+		expect(r.vars.total).toBe(300);
+		expect(outcomeText(sc, {}, r, r.outcome?.label)).toBe('合計 300 円');
+		expect(outcomeText(sc, {}, r, r.outcome?.description)).toBe('3 個');
+	});
+	it('by と {{ }} の式も検証し、使っている場所として探せる', () => {
+		expect(errors(src.replace("by: 'n * 100 + $total'", "by: 'n *'"))[0]).toContain('by の式');
+		expect(errors(src.replace("by: 'n * 100 + $total'", "by: 'zz'"))[0]).toContain('「zz」というノードもパラメーターもありません');
+		expect(errors(src.replace("description: '{{ n }} 個'", "description: '{{ n + }} 個'"))[0]).toContain('{{ n + }}');
+		expect(refUsers(parseSchema(src).schema!, { kind: 'var', name: 'total' })).toEqual({
+			writes: ['add'],
+			reads: ['add', 'done'],
+			edges: []
+		});
+	});
+	it('設問の uid を変えると、by と {{ }} の中の参照も書き換わる', () => {
+		const t = renameNode(src, 'n', 'qty');
+		expect(t).toContain("by: 'qty * 100 + $total'");
+		expect(t).toContain("description: '{{ qty }} 個'");
+		expect(errors(t)).toEqual([]);
+	});
+	it('自動車保険テンプレートで見積もりが出る', () => {
+		const sc = parseSchema(readFileSync('src/lib/templates/car_insurance.yaml', 'utf8')).schema!;
+		const r = walk(sc, { web_discount: true }, {
+			license_color: 'gold', driver_age: 40, driver_scope: 'couple', age_limit: 'a35', car_class: 'compact',
+			usage: 'leisure', mileage: 'm5000', has_prev: true, grade: 16, accidents: 0, property_limit: 'unlimited',
+			injury: 'limit_50m', vehicle_type: 'economy', deductible: 'd5', lawyer: true, liability: false, rental: false,
+			payment: 'annual'
+		}, 999);
+		expect(r.outcome?.id).toBe('quote');
+		expect(outcomeText(sc, { web_discount: true }, r, r.outcome?.label)).toBe('お見積もり: 年額 29,771 円');
 	});
 });

@@ -44,6 +44,9 @@ export interface NodeDef {
 	/** count のみ。増やす変数と増やす量(省略時 1) */
 	var?: string;
 	by?: number;
+	/** count のみ。by を式で書いたときの原文とそのパース結果。数値にならなければ増やさない */
+	byText?: string;
+	byExpr?: import('./expr').Expr;
 	/** interrupt のみ。割り込む条件(原文)とそのパース結果 */
 	when?: string;
 	expr?: import('./expr').Expr;

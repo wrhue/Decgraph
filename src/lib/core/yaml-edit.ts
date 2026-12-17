@@ -1,6 +1,6 @@
 // GUI操作の結果を、コメントや書式を保ったままYAMLへ書き戻す。
 import { isMap, isScalar, isSeq, parseDocument, Pair, type Document, type YAMLMap } from 'yaml';
-import { rewriteRefs, type Ref } from './expr';
+import { rewriteRefs, rewriteTemplateRefs, type Ref } from './expr';
 import type { ParamType, Scalar } from './types';
 
 function edit(text: string, fn: (doc: Document) => boolean): string {
@@ -162,16 +162,29 @@ function nodeIdSet(doc: Document): Set<string> {
 }
 
 function rewriteWhens(doc: Document, rename: (ref: Ref) => string | null) {
-	// match の枝の when と、割り込みノードの when の両方を書き換える
+	// match の枝の when、割り込みノードの when、加算の by、判定の文中の {{ }} を書き換える
 	const edges = doc.get('edges');
 	const nodes = doc.get('nodes');
 	const items = [...(isSeq(edges) ? edges.items : []), ...(isSeq(nodes) ? nodes.items : [])];
 	for (const e of items) {
 		if (!isMap(e)) continue;
 		const when = e.get('when');
-		if (typeof when !== 'string' || when.trim() === 'else') continue;
-		const next = rewriteRefs(when, rename);
-		if (next !== when) e.set('when', next);
+		if (typeof when === 'string' && when.trim() !== 'else') {
+			const next = rewriteRefs(when, rename);
+			if (next !== when) e.set('when', next);
+		}
+		// 加算の by の式と、判定の文中の {{ }}
+		const by = e.get('by');
+		if (typeof by === 'string') {
+			const next = rewriteRefs(by, rename);
+			if (next !== by) e.set('by', next);
+		}
+		for (const key of ['label', 'description']) {
+			const text = e.get(key);
+			if (typeof text !== 'string' || !text.includes('{{')) continue;
+			const next = rewriteTemplateRefs(text, rename);
+			if (next !== text) e.set(key, next);
+		}
 	}
 }
 
