@@ -63,6 +63,8 @@
 	style:height="{data.height}px"
 >
 	{#if node.type === 'merge'}
+		<!-- Houdini の merge のような横長の入力バー。線はバーの上に横並びでつながる -->
+		<span class="merge-bar" aria-hidden="true"></span>
 		{#each data.inputs.length ? data.inputs : [{ taken: false }] as input, i (i)}
 			<Handle
 				type="target"
@@ -294,10 +296,32 @@
 	.node.merge .label {
 		font-size: 11px;
 	}
+	.merge-bar {
+		position: absolute;
+		top: -6px;
+		right: 18px;
+		left: 18px;
+		height: 10px;
+		border: 1.5px solid var(--merge);
+		border-radius: 5px;
+		background: #ede4ff;
+	}
+	.node.merge.visited .merge-bar,
+	.node.merge.current .merge-bar {
+		border-color: var(--accent);
+		background: var(--accent-soft);
+	}
+	/* 線の行き先(ソケット)は見せず、バーの上の位置だけ使う。通ってきた入力だけ印を付ける */
 	.node.merge :global(.svelte-flow__handle-top) {
-		width: 11px;
-		height: 11px;
-		background: var(--merge);
+		top: -1px;
+		width: 14px;
+		height: 6px;
+		border: none;
+		border-radius: 3px;
+		background: transparent;
+	}
+	.node.merge :global(.svelte-flow__handle-top.taken) {
+		background: var(--accent);
 	}
 	.node.merge.visited {
 		border-color: var(--accent);
