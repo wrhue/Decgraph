@@ -1,0 +1,24 @@
+# サンプルアンケートのテストケース。判定は出さないので result は null
+schema: sample
+tests:
+  - name: 1 2 歳・プロプラン
+    answers: { age: 2, guardian: 山田, plan: pro, start_date: 2027-01-01, comment: null }
+    expect:
+      result: null
+      asked: [ age, guardian, plan, start_date, comment ]
+  - name: 2 3 歳・無料プラン
+    answers: { age: 3, guardian: 山田, plan: free, comment: null }
+    expect:
+      result: null
+      asked: [ age, guardian, plan, comment ]
+  - name: 3 4 歳・趣味に音楽・プロプラン
+    answers: { age: 4, hobbies: [ music ], instrument: true, plan: pro, start_date: 2027-01-01, comment: null }
+    expect:
+      result: null
+      asked: [ age, hobbies, instrument, plan, start_date, comment ]
+  - name: 4 30 歳・趣味なし・プロプラン・地域 US
+    params: { region: US }
+    answers: { age: 30, hobbies: null, plan: pro, comment: とくになし }
+    expect:
+      result: null
+      asked: [ age, hobbies, plan, comment ]

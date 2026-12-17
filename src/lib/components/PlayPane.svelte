@@ -12,6 +12,7 @@
 	import { breakdown, buildAnswerYaml, initialParams, outcomeText, type WalkResult } from '#lib/core/play.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import FileCode from '@lucide/svelte/icons/file-code';
+	import ListPlus from '@lucide/svelte/icons/list-plus';
 	import Zap from '@lucide/svelte/icons/zap';
 	import AnswerYaml from './AnswerYaml.svelte';
 	import QuestionForm from './QuestionForm.svelte';
@@ -28,7 +29,8 @@
 		onrestart,
 		onsave,
 		oncopy,
-		oncollapse
+		oncollapse,
+		onaddtest
 	}: {
 		schema: Schema | null;
 		problems: Problem[];
@@ -47,6 +49,8 @@
 		oncopy: (yaml: string) => void;
 		/** 回答ペーンを畳む。渡されたときだけボタンを出す */
 		oncollapse?: () => void;
+		/** 回答し終えた結果を、テストケースYAMLに足す */
+		onaddtest?: () => void;
 	} = $props();
 
 	const errors = $derived(problems.filter((p) => p.level === 'error'));
@@ -196,6 +200,11 @@
 							<h3>おつかれさまでした</h3>
 							<p class="hint">すべての質問に回答しました。回答はYAMLとして保存できます。</p>
 						</div>
+					{/if}
+					{#if onaddtest}
+						<button class="btn ghost add-test" onclick={onaddtest} title="この回答と結果を、テストケースYAMLの末尾に足します">
+							<ListPlus size={15} />この回答をテストケースに追加
+						</button>
 					{/if}
 				{/if}
 
@@ -432,6 +441,11 @@
 		border-bottom: none;
 		color: var(--text);
 		font-weight: 700;
+	}
+	.add-test {
+		width: 100%;
+		justify-content: center;
+		margin: -6px 0 18px;
 	}
 	.outcome-id {
 		display: inline-block;

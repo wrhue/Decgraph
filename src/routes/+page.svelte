@@ -18,6 +18,11 @@
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import Workflow from '@lucide/svelte/icons/workflow';
+	import FlaskConical from '@lucide/svelte/icons/flask-conical';
+	import PencilRuler from '@lucide/svelte/icons/pencil-ruler';
+	import TestPanel from '#lib/components/TestPanel.svelte';
+	import TestResult from '#lib/components/TestResult.svelte';
+	import { appendTest, parseTests, runTest, type TestRun } from '#lib/core/testcase.ts';
 	import ParamPanel from '#lib/components/ParamPanel.svelte';
 	import YamlEditor from '#lib/components/YamlEditor.svelte';
 	import aiPrompt from '#lib/ai-prompt.md?raw';
@@ -57,6 +62,23 @@
 		appPage = page;
 	}
 	const dirty = $derived(yamlText !== savedText);
+
+	// --- 編集モードとテストモード。テストモードでは、左にテスト一覧、下にテストケースYAML、右にテスト結果を出す
+	let mode = $state<'edit' | 'test'>('edit');
+	const emptyTests = (text: string) => `schema: ${parseSchema(text).schema?.id ?? 'schema'}\ntests: []\n`;
+	let testText = $state(TEMPLATES[0].tests);
+	let savedTestText = $state(TEMPLATES[0].tests);
+	let testFile = $state.raw<{ name: string; handle: FileSystemFileHandle | null } | null>(null);
+	const testDirty = $derived(testText !== savedTestText);
+	const testParsed = $derived(parseTests(testText));
+	let testRuns = $state.raw<TestRun[] | null>(null);
+	let ranWith = $state.raw<{ schema: string; tests: string } | null>(null);
+	let selectedTest = $state<number | null>(null);
+	let testReveal = $state.raw<{ from: number; to: number; seq: number } | null>(null);
+	/** テストの数が変わったら、前の結果はどのテストのものか分からないので見せない */
+	const runs = $derived(testRuns && testRuns.length === testParsed.tests.length ? testRuns : null);
+	const stale = $derived(!!ranWith && (ranWith.schema !== yamlText || ranWith.tests !== testText));
+	const selectedRun = $derived(selectedTest !== null ? (runs?.[selectedTest] ?? null) : null);
 
 	const parsed = $derived(parseSchema(yamlText));
 	const schema = $derived(parsed.schema);
@@ -149,6 +171,45 @@
 		focus = { ids: [...u.writes, ...u.reads], seq: ++seq };
 	}
 
+	const testBlocked = $derived(
+		!schema || hasErrors(problems)
+			? 'スキーマに要修正の問題があるため、実行できません。'
+			: testParsed.problems.length
+				? 'テストケースYAMLに問題があります(下の欄を確認してください)。'
+				: testParsed.schemaId && testParsed.schemaId !== schema.id
+					? `テストケースの schema(${testParsed.schemaId})が、開いているスキーマの id(${schema.id})と違います。`
+					: null
+	);
+	function runTests() {
+		if (!schema || testBlocked) return;
+		testRuns = testParsed.tests.map((t) => runTest(schema, t));
+		ranWith = { schema: yamlText, tests: testText };
+		// まだ何も選んでいなければ、最初に失敗したテスト(なければ先頭)を見せる
+		if (selectedTest === null || selectedTest >= testRuns.length) {
+			const failed = testRuns.findIndex((r) => !r.ok);
+			selectTest(failed >= 0 ? failed : 0);
+		} else selectTest(selectedTest);
+	}
+	/** テストを選ぶ。YAMLのその行へ飛び、実行済みなら通った道を図に収める */
+	function selectTest(i: number) {
+		if (!testParsed.tests[i]) return;
+		selectedTest = i;
+		const range = testParsed.tests[i].range;
+		if (range && layout.yamlOpen) testReveal = { ...range, seq: ++seq };
+		const run = runs?.[i] ?? testRuns?.[i];
+		if (run) focus = { ids: run.walk.visited, seq: ++seq };
+	}
+	function addTest() {
+		if (!schema || !result) return;
+		const name = `回答 ${testParsed.tests.length + 1}${result.outcome ? `(${result.outcome.label?.replace(/\{\{.*?\}\}/g, '…') ?? result.outcome.id})` : ''}`;
+		try {
+			testText = appendTest(testText, schema, name, params, result);
+			flash(`テストケース「${name}」を追加しました。テストモードで確かめられます`);
+		} catch (e) {
+			flash(e instanceof Error ? e.message : String(e));
+		}
+	}
+
 	// --- 再生
 	let started = $state(false);
 	let params = $state.raw<Record<string, Value>>({});
@@ -164,13 +225,17 @@
 		step = 0;
 	}
 
-	/** 別のスキーマに入れ替える。前のスキーマの選択・注目・回答は持ち越さない */
-	function load(text: string, opened: typeof file) {
+	/** 別のスキーマに入れ替える。前のスキーマの選択・注目・回答・テストは持ち越さない */
+	function load(text: string, opened: typeof file, tests = emptyTests(text)) {
 		yamlText = savedText = text;
 		file = opened;
 		selectedNode = null;
 		spotlight = null;
 		restart();
+		testText = savedTestText = tests;
+		testFile = null;
+		testRuns = ranWith = null;
+		selectedTest = null;
 	}
 
 	// --- 通知
@@ -189,10 +254,22 @@
 		}
 	}
 
-	// --- ファイル
+	// --- ファイル(テストモードでは、開く・保存はテストケースYAMLが対象)
+	const anyDirty = $derived(dirty || testDirty);
+	const LOSE = '保存していない変更があります(スキーマまたはテストケース)。破棄して';
 	const open = () =>
 		guard(async () => {
-			if (dirty && !confirm('保存していない変更があります。破棄して別のファイルを開きますか?')) return;
+			if (mode === 'test') {
+				if (testDirty && !confirm('保存していないテストケースの変更があります。破棄して別のファイルを開きますか?')) return;
+				const opened = await openYaml();
+				if (!opened) return;
+				testText = savedTestText = opened.text;
+				testFile = { name: opened.name, handle: opened.handle };
+				testRuns = ranWith = null;
+				selectedTest = null;
+				return;
+			}
+			if (anyDirty && !confirm(`${LOSE}別のファイルを開きますか?`)) return;
 			const opened = await openYaml();
 			if (!opened) return;
 			load(opened.text, { name: opened.name, handle: opened.handle });
@@ -200,12 +277,30 @@
 
 	function useTemplate(t: Template) {
 		showTemplates = false;
-		if (dirty && !confirm('保存していない変更があります。破棄してテンプレートを開きますか?')) return;
-		load(t.yaml, null);
+		if (anyDirty && !confirm(`${LOSE}テンプレートを開きますか?`)) return;
+		load(t.yaml, null, t.tests);
 		templateName = t.name;
 	}
 
-	const saveAs = () =>
+	const saveTestsAs = () =>
+		guard(async () => {
+			const saved = await saveYamlAs(testText, testFile?.name ?? `${schema?.id || 'schema'}.tests.yaml`);
+			if (!saved) return;
+			testFile = saved;
+			savedTestText = testText;
+			flash(`${saved.name} を保存しました`);
+		});
+	const saveTests = () => {
+		const handle = testFile?.handle;
+		if (!handle) return saveTestsAs();
+		return guard(async () => {
+			await writeYaml(handle, testText);
+			savedTestText = testText;
+			flash(`${testFile?.name} を上書き保存しました`);
+		});
+	};
+
+	const saveSchemaAs = () =>
 		guard(async () => {
 			const saved = await saveYamlAs(yamlText, file?.name ?? `${schema?.id || 'schema'}.yaml`);
 			if (!saved) return;
@@ -214,15 +309,17 @@
 			flash(`${saved.name} を保存しました`);
 		});
 
-	const save = () => {
+	const saveSchema = () => {
 		const handle = file?.handle;
-		if (!handle) return saveAs();
+		if (!handle) return saveSchemaAs();
 		return guard(async () => {
 			await writeYaml(handle, yamlText);
 			savedText = yamlText;
 			flash(`${file?.name} を上書き保存しました`);
 		});
 	};
+	const save = () => (mode === 'test' ? saveTests() : saveSchema());
+	const saveAs = () => (mode === 'test' ? saveTestsAs() : saveSchemaAs());
 
 	const copy = (text: string, what: string) =>
 		guard(async () => {
@@ -250,7 +347,7 @@
 		}
 	}}
 	onbeforeunload={(e) => {
-		if (dirty) e.preventDefault();
+		if (anyDirty) e.preventDefault();
 	}}
 />
 
@@ -261,10 +358,25 @@
 			<h1>Decgraph</h1>
 		</div>
 		<span class="divider"></span>
-		<span class="file">{file?.name ?? `テンプレート: ${templateName}`}</span>
-		<span class="state" class:dirty>
-			<i></i>{dirty ? '未保存の変更があります' : file ? '保存済み' : '未保存'}
-		</span>
+		<div class="modes" role="radiogroup" aria-label="モード">
+			<button role="radio" aria-checked={mode === 'edit'} onclick={() => (mode = 'edit')}>
+				<PencilRuler size={14} />編集
+			</button>
+			<button role="radio" aria-checked={mode === 'test'} onclick={() => (mode = 'test')}>
+				<FlaskConical size={14} />テスト
+			</button>
+		</div>
+		{#if mode === 'test'}
+			<span class="file">{testFile?.name ?? `テストケース: ${file?.name ?? templateName}`}</span>
+			<span class="state" class:dirty={testDirty}>
+				<i></i>{testDirty ? '未保存の変更があります' : testFile ? '保存済み' : '未保存'}
+			</span>
+		{:else}
+			<span class="file">{file?.name ?? `テンプレート: ${templateName}`}</span>
+			<span class="state" class:dirty>
+				<i></i>{dirty ? '未保存の変更があります' : file ? '保存済み' : '未保存'}
+			</span>
+		{/if}
 
 		<span class="notice" role="status">{notice}</span>
 
@@ -290,8 +402,15 @@
 				</div>
 			{/if}
 		</div>
-		<button class="btn ghost" onclick={open}><FolderOpen size={15} />開く</button>
-		<button class="btn ghost" onclick={save} disabled={!dirty && !!file} title="Ctrl+S">
+		<button class="btn ghost" onclick={open} title={mode === 'test' ? 'テストケースYAMLを開く' : 'スキーマYAMLを開く'}>
+			<FolderOpen size={15} />開く
+		</button>
+		<button
+			class="btn ghost"
+			onclick={save}
+			disabled={mode === 'test' ? !testDirty && !!testFile : !dirty && !!file}
+			title={mode === 'test' ? 'テストケースYAMLを保存(Ctrl+S)' : 'スキーマYAMLを保存(Ctrl+S)'}
+		>
 			<Save size={15} />保存
 		</button>
 		<button class="btn ghost" onclick={saveAs}>別名で保存</button>
@@ -370,7 +489,7 @@
 				<Graph
 					{schema}
 					{problems}
-					{result}
+					result={mode === 'test' ? (selectedRun?.walk ?? null) : result}
 					onmove={(moved) => {
 						yamlText = moved.reduce((text, m) => setNodePos(text, m.id, m.pos), yamlText);
 					}}
@@ -403,13 +522,24 @@
 					label="グラフパネルの幅"
 				/>
 			{:else}
-				<button class="reopen" onclick={() => (layout.sideOpen = true)} title="グラフパネルを開く" aria-label="グラフパネルを開く">
+				<button class="reopen" onclick={() => (layout.sideOpen = true)} title="左のペーンを開く" aria-label="左のペーンを開く">
 					<PanelLeftOpen size={16} />
-					<span>グラフ</span>
+					<span>{mode === 'test' ? 'テスト' : 'グラフ'}</span>
 				</button>
 			{/if}
 			<div class="side-body" hidden={!layout.sideOpen}>
-				{#if schema}
+				{#if mode === 'test'}
+					<TestPanel
+						tests={testParsed.tests}
+						{runs}
+						{stale}
+						blocked={testBlocked}
+						selected={selectedTest}
+						onrun={runTests}
+						onselect={selectTest}
+						oncollapse={() => (layout.sideOpen = false)}
+					/>
+				{:else if schema}
 					<ParamPanel
 						{schema}
 						onfield={(key, value) => (yamlText = setGraphField(yamlText, key, value))}
@@ -462,8 +592,15 @@
 					<button class="toggle" aria-expanded={layout.yamlOpen} onclick={() => (layout.yamlOpen = !layout.yamlOpen)}>
 						<span class="chev" class:closed={!layout.yamlOpen}><ChevronDown size={15} /></span>
 						<FileCode size={15} strokeWidth={2} />
-						<h2 class="panel-title">スキーマ(YAML)</h2>
+						<h2 class="panel-title">{mode === 'test' ? 'テストケース(YAML)' : 'スキーマ(YAML)'}</h2>
 					</button>
+					{#if mode === 'test'}
+						<span class="chip {testParsed.problems.length ? 'bad' : 'ok'}">
+							{#if testParsed.problems.length}<TriangleAlert size={13} />要修正 {testParsed.problems.length}{:else}<CircleCheck
+									size={13}
+								/>{testParsed.tests.length} 件{/if}
+						</span>
+					{:else}
 					<button
 						class="chip {errorCount ? 'bad' : warnCount ? 'warn' : 'ok'}"
 						onclick={() => (showProblems = !showProblems)}
@@ -479,6 +616,7 @@
 								: ''}
 						{/if}
 					</button>
+					{/if}
 					<button
 						class="btn ghost icon pane-toggle"
 						onclick={() => (layout.yamlOpen = !layout.yamlOpen)}
@@ -488,7 +626,15 @@
 						{#if layout.yamlOpen}<PanelBottomClose size={15} />{:else}<PanelBottomOpen size={15} />{/if}
 					</button>
 				</div>
-				{#if problems.length && (showProblems || errorCount > 0)}
+				{#if mode === 'test'}
+					{#if testParsed.problems.length}
+						<ul class="problems">
+							{#each testParsed.problems as m, i (i)}
+								<li class="error"><span class="tag">要修正</span>{m}</li>
+							{/each}
+						</ul>
+					{/if}
+				{:else if problems.length && (showProblems || errorCount > 0)}
 					<ul class="problems">
 						{#each problems as p, i (i)}
 							<li class={p.level}>
@@ -498,7 +644,11 @@
 					</ul>
 				{/if}
 				{#if layout.yamlOpen}
-					<div class="code"><YamlEditor bind:value={yamlText} {reveal} /></div>
+					{#if mode === 'test'}
+						<div class="code"><YamlEditor bind:value={testText} reveal={testReveal} /></div>
+					{:else}
+						<div class="code"><YamlEditor bind:value={yamlText} {reveal} /></div>
+					{/if}
 				{/if}
 			</div>
 		</section>
@@ -514,12 +664,21 @@
 					label="回答ペーンの幅"
 				/>
 			{:else}
-				<button class="reopen" onclick={() => (layout.playerOpen = true)} title="回答ペーンを開く" aria-label="回答ペーンを開く">
+				<button class="reopen" onclick={() => (layout.playerOpen = true)} title="右のペーンを開く" aria-label="右のペーンを開く">
 					<PanelRightOpen size={16} />
-					<span>回答</span>
+					<span>{mode === 'test' ? 'テスト結果' : '回答'}</span>
 				</button>
 			{/if}
 			<div class="player-body" hidden={!layout.playerOpen}>
+				{#if mode === 'test'}
+					<TestResult
+						{schema}
+						test={selectedTest !== null ? (testParsed.tests[selectedTest] ?? null) : null}
+						run={selectedRun}
+						{stale}
+						oncollapse={() => (layout.playerOpen = false)}
+					/>
+				{:else}
 				<PlayPane
 					{schema}
 					{problems}
@@ -541,7 +700,9 @@
 					onsave={saveAnswers}
 					oncopy={(yaml) => copy(yaml, '回答YAML')}
 					oncollapse={() => (layout.playerOpen = false)}
+					onaddtest={addTest}
 				/>
+				{/if}
 			</div>
 		</section>
 	</main>
@@ -600,6 +761,37 @@
 		height: 20px;
 		margin: 0 10px;
 		background: var(--line);
+	}
+	/* 編集モードとテストモードの切り替え */
+	.modes {
+		display: flex;
+		flex: none;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 8px;
+		background: var(--track);
+	}
+	.modes button {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		height: 26px;
+		padding: 0 10px;
+		border: none;
+		border-radius: 6px;
+		background: none;
+		color: var(--text-2);
+		font-size: 12.5px;
+		cursor: pointer;
+	}
+	.modes button:hover {
+		color: var(--text);
+	}
+	.modes button[aria-checked='true'] {
+		background: var(--surface);
+		color: var(--accent);
+		font-weight: 600;
+		box-shadow: var(--shadow-sm);
 	}
 	.file {
 		font-size: 13px;

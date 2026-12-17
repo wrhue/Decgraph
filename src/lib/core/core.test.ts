@@ -6,6 +6,7 @@ import { layout } from './layout';
 import { breakdown, buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk } from './play';
 import { hasErrors, parseSchema, refUsers } from './schema';
 import type { Value } from './types';
+import { appendTest, parseTests, runTest } from './testcase';
 import {
 	addParam,
 	removeParam,
@@ -760,5 +761,60 @@ edges:
 		]);
 		expect(b.rows[0].delta).toBe(38000);
 		expect(b.rows.reduce((t, x) => t + x.delta, 0)).toBeCloseTo(b.total);
+	});
+});
+
+describe('テストケースYAML', () => {
+	const load = (f: string) => readFileSync(`src/lib/templates/${f}`, 'utf8');
+	it.each(['license', 'car_insurance', 'survey'])('テンプレート %s のテストケースはすべて成功する', (f) => {
+		const sc = parseSchema(load(`${f}.yaml`)).schema!;
+		const file = parseTests(load(`${f}.tests.yaml`));
+		expect(file.problems).toEqual([]);
+		expect(file.schemaId).toBe(sc.id);
+		expect(file.tests.length).toBeGreaterThan(0);
+		for (const t of file.tests) {
+			const r = runTest(sc, t);
+			expect(r.checks.filter((c) => !c.ok), t.name).toEqual([]);
+		}
+	});
+
+	const sc = parseSchema(load('survey.yaml')).schema!;
+	const one = (body: string) => parseTests(`schema: sample\ntests:\n${body}`);
+	it('期待と違えば失敗し、どこが違うかを返す', () => {
+		const f = one(`  - name: x
+    answers: { age: 2, guardian: 山田, plan: free }
+    expect: { result: r_none, asked: [age, plan], not_asked: [guardian] }
+`);
+		const r = runTest(sc, f.tests[0]);
+		expect(r.ok).toBe(false);
+		expect(r.checks.filter((c) => !c.ok).map((c) => c.label)).toEqual(['判定', '聞かれる設問', '聞かれない設問']);
+		expect(f.tests[0].range).not.toBeNull();
+	});
+	it('回答の値の誤りと、必須の設問の回答漏れを見つける', () => {
+		const f = one(`  - name: x
+    answers: { age: "2", plan: gold, nothing: 1 }
+`);
+		const r = runTest(sc, f.tests[0]);
+		const bad = r.checks.filter((c) => !c.ok).map((c) => `${c.label}:${c.actual}`);
+		expect(bad).toContain('回答 age:2');
+		expect(bad).toContain('回答 plan:gold');
+		expect(bad).toContain('回答 nothing:設問がありません');
+		expect(r.notes[0]).toContain('expect が書かれていない');
+	});
+	it('書き方の誤りは problems に出る', () => {
+		expect(parseTests('tests: 3').problems[0]).toContain('配列');
+		expect(parseTests('tests:\n  - name: a\n    answers: [1]').problems[0]).toContain('マッピング');
+		expect(parseTests('tests: [').problems[0]).toContain('YAML構文エラー');
+		expect(parseTests('').tests).toEqual([]);
+	});
+	it('回答し終えた結果をテストケースとして足すと、そのまま成功する', () => {
+		const car = parseSchema(load('car_insurance.yaml')).schema!;
+		const w = walk(car, { web_discount: true }, parseTests(load('car_insurance.tests.yaml')).tests[2].answers, 999);
+		const text = appendTest('# 自分のテスト\nschema: car_insurance\ntests: []\n', car, '追加', { web_discount: true }, w);
+		expect(text).toContain('# 自分のテスト');
+		const f = parseTests(text);
+		expect(f.tests[0].expect).toMatchObject({ result: 'quote', vars: { premium: 55090 } });
+		expect(runTest(car, f.tests[0]).ok).toBe(true);
+		expect(parseTests(appendTest('', car, '空から', {}, w)).tests).toHaveLength(1);
 	});
 });

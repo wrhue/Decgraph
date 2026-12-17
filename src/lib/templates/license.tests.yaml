@@ -1,0 +1,177 @@
+# ライセンス判定のテストケース(docs/templates.md の受け入れテストの例と同じ)
+schema: kumo_license
+tests:
+  - name: 1 個人・趣味
+    answers: { usage_type: personal, personal_commercial: false }
+    expect:
+      result: r_free
+      asked: [ usage_type, personal_commercial ]
+  - name: 2 個人・収入目的・売上 500 万円
+    answers: { usage_type: personal, personal_commercial: true, personal_revenue: 500 }
+    expect:
+      result: r_standard
+      asked: [ usage_type, personal_commercial, personal_revenue ]
+  - name: 3 個人・収入目的・売上 1,000 万円
+    answers: { usage_type: personal, personal_commercial: true, personal_revenue: 1000 }
+    expect:
+      result: r_business
+      asked: [ usage_type, personal_commercial, personal_revenue ]
+  - name: 4 企業・5 人・設立 3 年
+    answers: { usage_type: company, employees: 5, founded_years: 3 }
+    expect:
+      result: r_free
+      asked: [ usage_type, employees, founded_years ]
+  - name: 5 企業・5 人・設立 2 年・地域 US
+    params: { region: US }
+    answers: { usage_type: company, employees: 5, founded_years: 2, redistribute: false }
+    expect:
+      result: r_standard
+      asked: [ usage_type, employees, founded_years, redistribute ]
+  - name: 6 企業・5 人・設立 5 年・再配布する
+    answers: { usage_type: company, employees: 5, founded_years: 5, redistribute: true }
+    expect:
+      result: r_custom
+      asked: [ usage_type, employees, founded_years, redistribute ]
+  - name: 7 企業・30 人・クラウド
+    answers: { usage_type: company, employees: 30, redistribute: false, deployment: cloud }
+    expect:
+      result: r_business
+      asked: [ usage_type, employees, redistribute, deployment ]
+  - name: 8 企業・30 人・クラウド・キャンペーン中
+    params: { campaign: true }
+    answers: { usage_type: company, employees: 30, redistribute: false, deployment: cloud }
+    expect:
+      result: r_standard
+      asked: [ usage_type, employees, redistribute, deployment ]
+  - name: 9 企業・50 人・クラウド・キャンペーン中
+    params: { campaign: true }
+    answers: { usage_type: company, employees: 50, redistribute: false, deployment: cloud }
+    expect:
+      result: r_business
+      asked: [ usage_type, employees, redistribute, deployment ]
+  - name: 10 企業・30 人・両方
+    answers: { usage_type: company, employees: 30, redistribute: false, deployment: hybrid }
+    expect:
+      result: r_enterprise
+      asked: [ usage_type, employees, redistribute, deployment ]
+  - name: 11 企業・249 人・クラウド
+    answers: { usage_type: company, employees: 249, redistribute: false, deployment: cloud }
+    expect:
+      result: r_business
+      asked: [ usage_type, employees, redistribute, deployment ]
+  - name: 12 企業・250 人・グループ会社なし
+    answers: { usage_type: company, employees: 250, affiliates: false, redistribute: false }
+    expect:
+      result: r_enterprise
+      asked: [ usage_type, employees, affiliates, redistribute ]
+  - name: 13 企業・150 人・大企業の基準 100 人
+    params: { seat_threshold: 100 }
+    answers: { usage_type: company, employees: 150, affiliates: false, redistribute: false }
+    expect:
+      result: r_enterprise
+      asked: [ usage_type, employees, affiliates, redistribute ]
+  - name: 14 企業・300 人・グループ会社あり・地域 US(割り込み)
+    params: { region: US }
+    answers: { usage_type: company, employees: 300, affiliates: true }
+    expect:
+      result: r_custom
+      interrupted_by: special_case
+      asked: [ usage_type, employees, affiliates ]
+  - name: 15 企業・300 人・グループ会社なし・地域 US
+    params: { region: US }
+    answers: { usage_type: company, employees: 300, affiliates: false, redistribute: false }
+    expect:
+      result: r_enterprise
+      asked: [ usage_type, employees, affiliates, redistribute ]
+  - name: 16 認定 NPO・職員 10 人
+    answers: { usage_type: npo, npo_type: certified, npo_staff: 10 }
+    expect:
+      result: r_free
+      asked: [ usage_type, npo_type, npo_staff ]
+  - name: 17 一般 NPO・職員 10 人
+    answers: { usage_type: npo, npo_type: general, npo_staff: 10 }
+    expect:
+      result: r_standard
+      asked: [ usage_type, npo_type, npo_staff ]
+  - name: 18 認定 NPO・職員 50 人・クラウド
+    answers: { usage_type: npo, npo_type: certified, npo_staff: 50, redistribute: false, deployment: cloud }
+    expect:
+      result: r_business
+      asked: [ usage_type, npo_type, npo_staff, redistribute, deployment ]
+  - name: 19 一般 NPO・職員 60 人・クラウド・キャンペーン中
+    params: { campaign: true }
+    answers: { usage_type: npo, npo_type: general, npo_staff: 60, redistribute: false, deployment: cloud }
+    expect:
+      result: r_business
+      asked: [ usage_type, npo_type, npo_staff, redistribute, deployment ]
+  - name: 20 一般 NPO・職員 60 人・地域 US(割り込み)
+    params: { region: US }
+    answers: { usage_type: npo, npo_type: general, npo_staff: 60 }
+    expect:
+      result: r_custom
+      interrupted_by: special_case
+      asked: [ usage_type, npo_type, npo_staff ]
+  - name: 21 任意団体・5 人・設立 1 年
+    answers: { usage_type: npo, npo_type: voluntary, employees: 5, founded_years: 1 }
+    expect:
+      result: r_free
+      asked: [ usage_type, npo_type, employees, founded_years ]
+  - name: 22 教育・授業・学生 500 人
+    answers: { usage_type: education, edu_purpose: class, students: 500 }
+    expect:
+      result: r_free
+      asked: [ usage_type, edu_purpose, students ]
+  - name: 23 教育・授業・学生 501 人
+    answers: { usage_type: education, edu_purpose: class, students: 501 }
+    expect:
+      result: r_enterprise
+      asked: [ usage_type, edu_purpose, students ]
+  - name: 24 教育・研究・単独
+    answers: { usage_type: education, edu_purpose: research, joint_research: false }
+    expect:
+      result: r_public
+      asked: [ usage_type, edu_purpose, joint_research ]
+  - name: 25 教育・研究・共同研究・クラウド
+    answers: { usage_type: education, edu_purpose: research, joint_research: true, redistribute: false, deployment: cloud }
+    expect:
+      result: r_business
+      asked: [ usage_type, edu_purpose, joint_research, redistribute, deployment ]
+  - name: 26 教育・研究・共同研究・地域 US(割り込み)
+    params: { region: US }
+    answers: { usage_type: education, edu_purpose: research, joint_research: true }
+    expect:
+      result: r_custom
+      interrupted_by: special_case
+      asked: [ usage_type, edu_purpose, joint_research ]
+  - name: 27 教育・事務
+    answers: { usage_type: education, edu_purpose: admin }
+    expect:
+      result: r_public
+      asked: [ usage_type, edu_purpose ]
+  - name: 28 国の機関
+    answers: { usage_type: government, gov_level: national }
+    expect:
+      result: r_public
+      asked: [ usage_type, gov_level ]
+  - name: 29 地方自治体・地域 US
+    params: { region: US }
+    answers: { usage_type: government, gov_level: local }
+    expect:
+      result: r_custom
+      asked: [ usage_type, gov_level ]
+  - name: 30 独立行政法人・30 人・クラウド
+    answers: { usage_type: government, gov_level: agency, employees: 30, redistribute: false, deployment: cloud }
+    expect:
+      result: r_business
+      asked: [ usage_type, gov_level, employees, redistribute, deployment ]
+  - name: 31 独立行政法人・300 人・グループ会社あり(割り込み)
+    answers: { usage_type: government, gov_level: agency, employees: 300, affiliates: true }
+    expect:
+      result: r_custom
+      interrupted_by: special_case
+      asked: [ usage_type, gov_level, employees, affiliates ]
+  - name: 32 独立行政法人・300 人・グループ会社なし
+    answers: { usage_type: government, gov_level: agency, employees: 300, affiliates: false, redistribute: false }
+    expect:
+      result: r_enterprise
+      asked: [ usage_type, gov_level, employees, affiliates, redistribute ]

@@ -1,0 +1,138 @@
+# 自動車保険の申込書のテストケース(docs/templates.md の受け入れテストの例と同じ)
+schema: car_insurance
+tests:
+  - name: 1 基準のまま
+    answers:
+      holder_name: 山田 太郎
+      holder_kana: ヤマダ タロウ
+      holder_birth: 1985-04-01
+      postal_code: "1000001"
+      address: 東京都千代田区
+      phone: "0312345678"
+      email: null
+      license_color: gold
+      driver_age: 40
+      driver_scope: couple
+      age_limit: a35
+      car_maker: クモ自動車
+      car_model: クモ ワン
+      plate: 品川 300 あ 12-34
+      car_class: compact
+      usage: leisure
+      mileage: m5000
+      has_prev: true
+      grade: 16
+      accidents: 0
+      property_limit: unlimited
+      injury: limit_50m
+      vehicle_type: economy
+      deductible: d5
+      lawyer: true
+      liability: false
+      rental: false
+      start_date: 2027-01-01
+      payment: annual
+    expect:
+      result: quote
+      vars: { premium: 29771 }
+  - name: 2 20 等級・軽自動車・車両保険なし
+    answers:
+      holder_name: 山田 太郎
+      holder_kana: ヤマダ タロウ
+      holder_birth: 1985-04-01
+      postal_code: "1000001"
+      address: 東京都千代田区
+      phone: "0312345678"
+      email: null
+      license_color: gold
+      driver_age: 40
+      driver_scope: couple
+      age_limit: a35
+      car_maker: クモ自動車
+      car_model: クモ ワン
+      plate: 品川 300 あ 12-34
+      car_class: kei
+      usage: leisure
+      mileage: m5000
+      has_prev: true
+      grade: 20
+      accidents: 0
+      property_limit: unlimited
+      injury: limit_50m
+      vehicle_type: none
+      lawyer: true
+      liability: false
+      rental: false
+      start_date: 2027-01-01
+      payment: annual
+    expect:
+      result: quote
+      vars: { premium: 12200 }
+      not_asked: [ deductible ]
+  - name: 3 10 等級・事故 2 件
+    answers:
+      holder_name: 山田 太郎
+      holder_kana: ヤマダ タロウ
+      holder_birth: 1985-04-01
+      postal_code: "1000001"
+      address: 東京都千代田区
+      phone: "0312345678"
+      email: null
+      license_color: gold
+      driver_age: 40
+      driver_scope: couple
+      age_limit: a35
+      car_maker: クモ自動車
+      car_model: クモ ワン
+      plate: 品川 300 あ 12-34
+      car_class: compact
+      usage: leisure
+      mileage: m5000
+      has_prev: true
+      grade: 10
+      accidents: 2
+      property_limit: unlimited
+      injury: limit_50m
+      vehicle_type: economy
+      deductible: d5
+      lawyer: true
+      liability: false
+      rental: false
+      start_date: 2027-01-01
+      payment: annual
+    expect:
+      result: quote
+      vars: { premium: 55090 }
+  - name: 4 ブルー免許・新規・年齢を問わない・限定しない・SUV・一般型免責 0 円・全特約・月払い
+    answers:
+      holder_name: 山田 太郎
+      holder_kana: ヤマダ タロウ
+      holder_birth: 1985-04-01
+      postal_code: "1000001"
+      address: 東京都千代田区
+      phone: "0312345678"
+      email: null
+      license_color: blue
+      driver_age: 40
+      driver_scope: any
+      age_limit: all
+      car_maker: クモ自動車
+      car_model: クモ ワン
+      plate: 品川 300 あ 12-34
+      car_class: suv
+      usage: leisure
+      mileage: m5000
+      has_prev: false
+      property_limit: unlimited
+      injury: limit_50m
+      vehicle_type: general
+      deductible: d0
+      lawyer: true
+      liability: true
+      rental: true
+      start_date: 2027-01-01
+      payment: monthly
+    expect:
+      result: quote
+      vars: { premium: 223065 }
+      not_asked: [ grade, accidents ]
