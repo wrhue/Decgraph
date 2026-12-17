@@ -3,15 +3,14 @@
 	import '@xyflow/svelte/dist/style.css';
 	import { layout, nodeSize } from '#lib/core/layout.ts';
 	import type { WalkResult } from '#lib/core/play.ts';
-	import { outEdges, type RefUsers } from '#lib/core/schema.ts';
-	import FlowFocus from './FlowFocus.svelte';
+	import { inEdges, outEdges, type RefUsers } from '#lib/core/schema.ts';
 	import type { Option, Problem, Schema } from '#lib/core/types.ts';
 	import type { NodeField } from '#lib/core/yaml-edit.ts';
-	import QuestionInspector from './QuestionInspector.svelte';
-	import type { Insets } from './FlowFocus.svelte';
 	import FlowEdge, { type FlowEdgeType } from './FlowEdge.svelte';
+	import FlowFocus, { type Insets } from './FlowFocus.svelte';
 	import FlowNode, { type FlowNodeType } from './FlowNode.svelte';
 	import MatchInspector from './MatchInspector.svelte';
+	import QuestionInspector from './QuestionInspector.svelte';
 
 	let {
 		schema,
@@ -52,9 +51,8 @@
 		insets?: Insets;
 	} = $props();
 
-	const selectedQuestion = $derived(
-		schema.nodes.find((n) => n.id === selected && n.type === 'question') ?? null
-	);
+	/** 選択中のノード。分岐と質問には、図の右上にエディタを出す */
+	const selectedDef = $derived(schema.nodes.find((n) => n.id === selected) ?? null);
 	const fitPadding = $derived({
 		top: `${insets.top + 24}px`,
 		right: `${insets.right + 24}px`,
@@ -73,15 +71,12 @@
 		if (on) hovered = id;
 		else if (hovered === id) hovered = null;
 	}
-	const selectedMatch = $derived(
-		schema.nodes.find((n) => n.id === selected && n.type === 'match') ?? null
-	);
 
 	const positions = $derived(layout(schema));
 	// ノードの顔ぶれか分岐の数が変わったら作り直して全体を画面に収める
 	const structureKey = $derived(
 		schema.nodes
-			.map((n) => `${n.id}:${outEdges(schema, n.id).length}:${schema.edges.filter((e) => e.to === n.id).length}`)
+			.map((n) => `${n.id}:${outEdges(schema, n.id).length}:${inEdges(schema, n.id).length}`)
 			.join(',')
 	);
 
@@ -100,10 +95,11 @@
 		const out = new Map<string, number[]>();
 		for (const n of schema.nodes) {
 			if (n.type !== 'merge') continue;
-			const ins = schema.edges.filter((e) => e.to === n.id);
 			out.set(
 				n.id,
-				[...ins].sort((a, b) => center(a.from) - center(b.from) || a.index - b.index).map((e) => e.index)
+				inEdges(schema, n.id)
+					.sort((a, b) => center(a.from) - center(b.from) || a.index - b.index)
+					.map((e) => e.index)
 			);
 		}
 		return out;
@@ -224,15 +220,15 @@
 		</SvelteFlow>
 	{/key}
 
-	{#if selectedMatch}
+	{#if selectedDef?.type === 'match'}
 		<div class="inspector">
-			<MatchInspector {schema} matchId={selectedMatch.id} {onwhen} onclose={() => (selected = null)} />
+			<MatchInspector {schema} matchId={selectedDef.id} {onwhen} onclose={() => (selected = null)} />
 		</div>
-	{:else if selectedQuestion}
+	{:else if selectedDef?.type === 'question'}
 		<div class="inspector">
 			<QuestionInspector
 				{schema}
-				node={selectedQuestion}
+				node={selectedDef}
 				{onfield}
 				{onoptions}
 				onrename={(oldId, newId) => {

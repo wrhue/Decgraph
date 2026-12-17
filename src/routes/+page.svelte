@@ -73,10 +73,12 @@
 		revealNode(id);
 	}
 
-	// --- 図の上に重なるペーンの大きさ(全体表示や浮きパネルをその内側に収める)
+	// --- 実際に測ったペーンの大きさ
 	let headH = $state(0);
 	let sourceH = $state(0);
 	let playerW = $state(0);
+	let editorH = $state(0);
+	let innerW = $state(1280);
 
 	// --- ペーンの大きさと開閉(次に開いたときも同じにする)
 	const STRIP = 44;
@@ -92,22 +94,39 @@
 		// 壊れた値は無視して既定の配置にする
 	}
 	$effect(() => {
-		localStorage.setItem(LAYOUT_STORE, JSON.stringify(layout));
+		const json = JSON.stringify(layout);
+		try {
+			localStorage.setItem(LAYOUT_STORE, json);
+		} catch {
+			// 保存できない環境(容量切れ・保存を禁じた設定)でも、画面はそのまま使えるようにする
+		}
 	});
-	const sideW = $derived(layout.sideOpen ? layout.side : STRIP);
-	const playerColW = $derived(layout.playerOpen ? layout.player : STRIP);
+	/**
+	 * 図の列が FLOW_MIN より狭くならないよう、左右のペーンの最大幅を画面幅から決める。
+	 * 広い画面で保存した幅のまま狭い画面で開いても、図が潰れないようにここで切り詰める。
+	 */
+	const SIDE_MIN = 220;
+	const PLAYER_MIN = 320;
+	const FLOW_MIN = 240;
+	const YAML_MIN = 160;
+	const playerMax = () => Math.max(PLAYER_MIN, innerW - FLOW_MIN - (layout.sideOpen ? SIDE_MIN : STRIP));
+	const playerColW = $derived(layout.playerOpen ? Math.min(layout.player, playerMax()) : STRIP);
+	const sideMax = () => Math.max(SIDE_MIN, innerW - FLOW_MIN - playerColW);
+	const sideW = $derived(layout.sideOpen ? Math.min(layout.side, sideMax()) : STRIP);
+	/** YAML は、上の見出しとの間に図が見える余白を残す */
+	const yamlMax = () => Math.max(YAML_MIN, editorH - headH - 120);
 	/** 図の上に重なるペーンの大きさ(全体表示や浮きパネルをその内側に収める) */
 	const insets = $derived({ top: headH, right: playerW, bottom: sourceH, left: sideW });
-	/** 図の列が 240px より狭くならないよう、左右のペーンの最大幅を決める */
-	const sideMax = () => Math.max(220, window.innerWidth - playerColW - 240);
-	const playerMax = () => Math.max(320, window.innerWidth - sideW - 240);
-	/** YAML は、上の見出しとの間に図が見える余白を残す */
-	let editorH = $state(0);
-	const yamlMax = () => Math.max(160, editorH - headH - 120);
 
 	// --- 変数・パラメーターの注目(使っているノードを図で光らせる)
 	let spotlight = $state.raw<NamedRef | null>(null);
-	const spotUsers = $derived(schema && spotlight ? refUsers(schema, spotlight) : null);
+	/** 注目中のものが改名・削除されて無くなったら、注目していない扱いにする(図が全部薄くなるのを防ぐ) */
+	const spotTarget = $derived.by(() => {
+		const t = spotlight;
+		if (!t || !schema) return null;
+		return (t.kind === 'var' ? schema.vars : schema.params).some((x) => x.name === t.name) ? t : null;
+	});
+	const spotUsers = $derived(schema && spotTarget ? refUsers(schema, spotTarget) : null);
 	function spot(target: NamedRef) {
 		if (spotlight?.kind === target.kind && spotlight.name === target.name) {
 			spotlight = null;
@@ -134,6 +153,15 @@
 		step = 0;
 	}
 
+	/** 別のスキーマに入れ替える。前のスキーマの選択・注目・回答は持ち越さない */
+	function load(text: string, opened: typeof file) {
+		yamlText = savedText = text;
+		file = opened;
+		selectedNode = null;
+		spotlight = null;
+		restart();
+	}
+
 	// --- 通知
 	let notice = $state('');
 	let noticeTimer: ReturnType<typeof setTimeout>;
@@ -156,18 +184,14 @@
 			if (dirty && !confirm('保存していない変更があります。破棄して別のファイルを開きますか?')) return;
 			const opened = await openYaml();
 			if (!opened) return;
-			yamlText = savedText = opened.text;
-			file = { name: opened.name, handle: opened.handle };
-			restart();
+			load(opened.text, { name: opened.name, handle: opened.handle });
 		});
 
 	function useTemplate(t: Template) {
 		showTemplates = false;
 		if (dirty && !confirm('保存していない変更があります。破棄してテンプレートを開きますか?')) return;
-		yamlText = savedText = t.yaml;
-		file = null;
+		load(t.yaml, null);
 		templateName = t.name;
-		restart();
 	}
 
 	const saveAs = () =>
@@ -203,6 +227,7 @@
 </script>
 
 <svelte:window
+	bind:innerWidth={innerW}
 	onkeydown={(e) => {
 		if (e.key === 'Escape' && spotlight) spotlight = null;
 		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -318,10 +343,7 @@
 					{insets}
 					onfield={(id, key, value) => (yamlText = setNodeField(yamlText, id, key, value))}
 					onoptions={(id, options) => (yamlText = setNodeOptions(yamlText, id, options))}
-					onrename={(oldId, newId) => {
-						yamlText = renameNode(yamlText, oldId, newId);
-						selectedNode = newId;
-					}}
+					onrename={(oldId, newId) => (yamlText = renameNode(yamlText, oldId, newId))}
 				/>
 			{:else}
 				<div class="empty">
@@ -333,7 +355,14 @@
 
 		<div class="side" class:closed={!layout.sideOpen}>
 			{#if layout.sideOpen}
-				<Resizer edge="right" bind:value={layout.side} min={220} max={sideMax} reset={288} label="グラフパネルの幅" />
+				<Resizer
+					edge="right"
+					bind:value={layout.side}
+					min={SIDE_MIN}
+					max={sideMax}
+					reset={DEFAULT_LAYOUT.side}
+					label="グラフパネルの幅"
+				/>
 			{:else}
 				<button class="reopen" onclick={() => (layout.sideOpen = true)} title="グラフパネルを開く" aria-label="グラフパネルを開く">
 					<PanelLeftOpen size={16} />
@@ -341,24 +370,24 @@
 				</button>
 			{/if}
 			<div class="side-body" hidden={!layout.sideOpen}>
-		{#if schema}
-			<ParamPanel
-				oncollapse={() => (layout.sideOpen = false)}
-				{schema}
-				onfield={(key, value) => (yamlText = setGraphField(yamlText, key, value))}
-				onrename={(id) => (yamlText = renameGraph(yamlText, id))}
-				onadd={(f) => (yamlText = addParam(yamlText, f))}
-				onupdate={(oldName, f) => (yamlText = updateParam(yamlText, oldName, f))}
-				onremove={(name) => (yamlText = removeParam(yamlText, name))}
-				{spotlight}
-				onspot={spot}
-				onpick={pickNode}
-			/>
-		{:else}
-			<aside class="side-empty glass">
-				<p class="hint">スキーマを読み込めると、ここでグラフの設定とパラメーターを編集できます。</p>
-			</aside>
-		{/if}
+				{#if schema}
+					<ParamPanel
+						{schema}
+						onfield={(key, value) => (yamlText = setGraphField(yamlText, key, value))}
+						onrename={(id) => (yamlText = renameGraph(yamlText, id))}
+						onadd={(f) => (yamlText = addParam(yamlText, f))}
+						onupdate={(oldName, f) => (yamlText = updateParam(yamlText, oldName, f))}
+						onremove={(name) => (yamlText = removeParam(yamlText, name))}
+						spotlight={spotTarget}
+						onspot={spot}
+						onpick={pickNode}
+						oncollapse={() => (layout.sideOpen = false)}
+					/>
+				{:else}
+					<aside class="side-empty glass">
+						<p class="hint">スキーマを読み込めると、ここでグラフの設定とパラメーターを編集できます。</p>
+					</aside>
+				{/if}
 			</div>
 		</div>
 
@@ -377,11 +406,18 @@
 			<div
 				class="panel source glass"
 				class:open={layout.yamlOpen}
-				style:height={layout.yamlOpen ? `${Math.min(layout.yaml, Math.max(160, yamlMax()))}px` : null}
+				style:height={layout.yamlOpen ? `${Math.min(layout.yaml, yamlMax())}px` : null}
 				bind:clientHeight={sourceH}
 			>
 				{#if layout.yamlOpen}
-					<Resizer edge="top" bind:value={layout.yaml} min={160} max={yamlMax} reset={340} label="スキーマYAMLの高さ" />
+					<Resizer
+						edge="top"
+						bind:value={layout.yaml}
+						min={YAML_MIN}
+						max={yamlMax}
+						reset={DEFAULT_LAYOUT.yaml}
+						label="スキーマYAMLの高さ"
+					/>
 				{/if}
 				<div class="panel-head">
 					<button class="toggle" aria-expanded={layout.yamlOpen} onclick={() => (layout.yamlOpen = !layout.yamlOpen)}>
@@ -430,7 +466,14 @@
 
 		<section class="player glass" class:closed={!layout.playerOpen} bind:clientWidth={playerW}>
 			{#if layout.playerOpen}
-				<Resizer edge="left" bind:value={layout.player} min={320} max={playerMax} reset={440} label="回答ペーンの幅" />
+				<Resizer
+					edge="left"
+					bind:value={layout.player}
+					min={PLAYER_MIN}
+					max={playerMax}
+					reset={DEFAULT_LAYOUT.player}
+					label="回答ペーンの幅"
+				/>
 			{:else}
 				<button class="reopen" onclick={() => (layout.playerOpen = true)} title="回答ペーンを開く" aria-label="回答ペーンを開く">
 					<PanelRightOpen size={16} />
@@ -438,28 +481,28 @@
 				</button>
 			{/if}
 			<div class="player-body" hidden={!layout.playerOpen}>
-			<PlayPane
-				{schema}
-				{problems}
-				{params}
-				{answers}
-				{result}
-				onstart={(p) => {
-					params = p;
-					answers = {};
-					step = 0;
-					started = true;
-				}}
-				onanswer={(id, value) => {
-					answers[id] = value;
-					step = (result?.answered.length ?? 0) + 1;
-				}}
-				onjump={(n) => (step = n)}
-				onrestart={restart}
-				onsave={saveAnswers}
-				oncopy={(yaml) => copy(yaml, '回答YAML')}
-				oncollapse={() => (layout.playerOpen = false)}
-			/>
+				<PlayPane
+					{schema}
+					{problems}
+					{params}
+					{answers}
+					{result}
+					onstart={(p) => {
+						params = p;
+						answers = {};
+						step = 0;
+						started = true;
+					}}
+					onanswer={(id, value) => {
+						answers[id] = value;
+						step = (result?.answered.length ?? 0) + 1;
+					}}
+					onjump={(n) => (step = n)}
+					onrestart={restart}
+					onsave={saveAnswers}
+					oncopy={(yaml) => copy(yaml, '回答YAML')}
+					oncollapse={() => (layout.playerOpen = false)}
+				/>
 			</div>
 		</section>
 	</main>

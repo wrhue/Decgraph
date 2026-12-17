@@ -4,7 +4,7 @@
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import Variable from '@lucide/svelte/icons/variable';
-	import { paramUsage, refUsers, UID_RE, VERSION_RE, type NamedRef } from '#lib/core/schema.ts';
+	import { refUsers, uidProblem, VERSION_RE, type NamedRef } from '#lib/core/schema.ts';
 	import FindButton from './FindButton.svelte';
 	import UsageList from './UsageList.svelte';
 	import type { ParamDef, Schema } from '#lib/core/types.ts';
@@ -50,10 +50,9 @@
 
 	/** 名前の問題。問題なければ null */
 	function nameProblem(name: string, current: string | null): string | null {
-		if (!UID_RE.test(name)) return '英小文字で始まる a-z, 0-9, _ の名前にしてください';
 		if (name !== current && paramNames.has(name)) return '同じ名前のパラメーターがあります';
 		if (nodeIds.has(name)) return '同じ id のノードがあります';
-		return null;
+		return uidProblem(name);
 	}
 
 	function add() {
@@ -67,11 +66,11 @@
 	// --- グラフ設定(入力中は手元の値を使い、確定したらYAMLへ)
 	let idDraft = $state<string | null>(null);
 	let versionDraft = $state<string | null>(null);
-	const idBad = $derived(idDraft !== null && !UID_RE.test(idDraft));
+	const idError = $derived(idDraft === null ? null : uidProblem(idDraft));
 	const versionBad = $derived(versionDraft !== null && !VERSION_RE.test(versionDraft));
 
 	function commitId() {
-		if (idDraft !== null && !idBad && idDraft !== schema.id) onrename(idDraft);
+		if (idDraft !== null && !idError && idDraft !== schema.id) onrename(idDraft);
 		idDraft = null;
 	}
 	function commitVersion() {
@@ -121,14 +120,14 @@
 				<span>グラフ名</span>
 				<input
 					class="field mono"
-					class:invalid={idBad}
+					class:invalid={idError}
 					value={idDraft ?? schema.id}
 					oninput={(e) => (idDraft = e.currentTarget.value.trim())}
 					onblur={commitId}
 					onkeydown={enter}
 				/>
 			</label>
-			{#if idBad}<p class="err">英小文字で始まる a-z, 0-9, _ の名前にしてください</p>{/if}
+			{#if idError}<p class="err">{idError}</p>{/if}
 			<label class="row">
 				<span>バージョン</span>
 				<input
@@ -168,7 +167,6 @@
 				{#each schema.params as p (p.name)}
 					<ParamItem
 						param={p}
-						usage={paramUsage(schema, p.name)}
 						open={open === p.name}
 						ontoggle={() => (open = open === p.name ? null : p.name)}
 						onupdate={update(p)}

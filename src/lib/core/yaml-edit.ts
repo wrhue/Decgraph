@@ -9,15 +9,21 @@ function edit(text: string, fn: (doc: Document) => boolean): string {
 	return doc.toString({ lineWidth: 0 });
 }
 
+/** nodes の中の、id が一致するノード */
+function nodeMap(doc: Document, id: string): YAMLMap | null {
+	const nodes = doc.get('nodes');
+	if (!isSeq(nodes)) return null;
+	const n = nodes.items.find((x) => isMap(x) && String(x.get('id')) === id);
+	return isMap(n) ? (n as YAMLMap) : null;
+}
+
 export function setNodePos(text: string, nodeId: string, pos: [number, number]): string {
 	return edit(text, (doc) => {
-		const nodes = doc.get('nodes');
-		if (!isSeq(nodes)) return false;
-		const i = nodes.items.findIndex((n) => isMap(n) && n.get('id') === nodeId);
-		if (i < 0) return false;
+		const node = nodeMap(doc, nodeId);
+		if (!node) return false;
 		const seq = doc.createNode(pos);
 		seq.flow = true;
-		doc.setIn(['nodes', i, 'pos'], seq);
+		node.set('pos', seq);
 		return true;
 	});
 }
@@ -171,23 +177,11 @@ function rewriteWhens(doc: Document, rename: (ref: Ref) => string | null) {
 
 /** nodes の中で id のノードが書かれている範囲(文字位置)。見つからなければ null */
 export function locateNode(text: string, id: string): { from: number; to: number } | null {
-	const doc = parseDocument(text);
-	const nodes = doc.get('nodes');
-	if (!isSeq(nodes)) return null;
-	for (const n of nodes.items) {
-		if (isMap(n) && String(n.get('id')) === id && n.range) return { from: n.range[0], to: n.range[1] };
-	}
-	return null;
+	const range = nodeMap(parseDocument(text), id)?.range;
+	return range ? { from: range[0], to: range[1] } : null;
 }
 
 // ---------------------------------------------------------------- 質問ノード
-
-function nodeMap(doc: Document, id: string): YAMLMap | null {
-	const nodes = doc.get('nodes');
-	if (!isSeq(nodes)) return null;
-	const n = nodes.items.find((x) => isMap(x) && String(x.get('id')) === id);
-	return isMap(n) ? (n as YAMLMap) : null;
-}
 
 /** 並び順: 新しく足す項目は、この順で自分より前にある項目の直後に置く */
 const NODE_KEY_ORDER = ['id', 'type', 'label', 'description', 'answer', 'required', 'options', 'pos'];

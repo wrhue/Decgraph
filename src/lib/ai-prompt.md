@@ -51,7 +51,7 @@ edges:
 ## ノード
 
 - すべてのノードは `id` と `type` を持つ。`id` は英小文字で始まる snake_case で、グラフ内で一意。人間が読んで意味のわかる名前にする。
-- `true` `false` `else` `contains` `and` `or` `not` は `id` に使えない。
+- `true` `false` `else` `contains` `and` `or` `not` は `id` にもパラメーター名にも使えない。
 - `type` は次の7種類。
   - `start`: 開始点。**必ず1つだけ**置く。入ってくる線は持てない。
   - `question`: 設問。回答は `id` をキーにして記録される(例: `age: 34`)。

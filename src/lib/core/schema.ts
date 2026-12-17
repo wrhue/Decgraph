@@ -1,5 +1,5 @@
 import { isScalar, parseDocument } from 'yaml';
-import { collectRefs, ExprError, parseExpr } from './expr';
+import { collectRefs, ExprError, parseExpr, type Ref } from './expr';
 import type {
 	AnswerType,
 	EdgeDef,
@@ -21,6 +21,13 @@ const ANSWER_TYPES: AnswerType[] = ['text', 'number', 'boolean', 'select', 'mult
 const PARAM_TYPES: ParamType[] = ['text', 'number', 'boolean'];
 const UID_HINT = '英小文字で始まる snake_case(a-z, 0-9, _)';
 
+/** ノードの uid やパラメーター名として使えない理由。使えるなら null(入力欄の検証と共通) */
+export function uidProblem(name: string): string | null {
+	if (!UID_RE.test(name)) return '英小文字で始まる a-z, 0-9, _ の名前にしてください';
+	if (RESERVED.has(name)) return '予約語は使えません';
+	return null;
+}
+
 export interface ParseResult {
 	/** YAMLとして読めなかったときだけ null。エラーがあっても読めた範囲で返す */
 	schema: Schema | null;
@@ -34,6 +41,10 @@ const isScalarValue = (v: unknown): v is Scalar =>
 
 export function outEdges(schema: Schema, id: string): EdgeDef[] {
 	return schema.edges.filter((e) => e.from === id);
+}
+
+export function inEdges(schema: Schema, id: string): EdgeDef[] {
+	return schema.edges.filter((e) => e.to === id);
 }
 
 /** id の上流(祖先)にあるノードid。id 自身は含まない */
@@ -128,6 +139,11 @@ export function parseSchema(text: string): ParseResult {
 	for (const [name, def] of Object.entries(isRec(raw.params) ? raw.params : {})) {
 		if (!UID_RE.test(name)) {
 			err(`パラメーター名「${name}」が不正です。${UID_HINT}にしてください`);
+			continue;
+		}
+		// 条件式の中で演算子や定数と区別できなくなる
+		if (RESERVED.has(name)) {
+			err(`「${name}」は予約語なのでパラメーター名に使えません`);
 			continue;
 		}
 		if (!isRec(def)) {
@@ -314,6 +330,33 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 	const varNames = new Set(schema.vars.map((v) => v.name));
 	const interrupts = schema.nodes.filter((n) => n.type === 'interrupt');
 
+	/**
+	 * 条件式の参照を調べる。$変数 と パラメーターはここで検証を済ませて null を返し、
+	 * ノードへの参照だったときだけ、そのノードを返す(設問かどうか・上流かどうかは呼び出し側で調べる)。
+	 */
+	const checkRef = (ref: Ref, where: string, at: Partial<Problem>): NodeDef | null => {
+		if (ref.kind === 'var') {
+			if (!varNames.has(ref.name)) err(`${where}: 変数「$${ref.name}」は vars に定義されていません`, at);
+			return null;
+		}
+		if (ref.kind === 'param') {
+			if (ref.graph !== null && ref.graph !== schema.id) {
+				err(`${where}: 「${ref.graph}::${ref.name}」のグラフ名がこのスキーマの id(${schema.id})と違います`, at);
+			} else if (!paramNames.has(ref.name)) {
+				err(`${where}: パラメーター「${ref.name}」は定義されていません`, at);
+			}
+			return null;
+		}
+		const node = byId.get(ref.name);
+		if (node) return node;
+		if (paramNames.has(ref.name)) {
+			warn(`${where}: パラメーターは「::${ref.name}」と書いてください(「${ref.name}」だけでも動きます)`, at);
+		} else {
+			err(`${where}: 「${ref.name}」というノードもパラメーターもありません`, at);
+		}
+		return null;
+	};
+
 	const starts = schema.nodes.filter((n) => n.type === 'start');
 	if (starts.length === 0) err('start ノードが1つ必要です');
 	for (const s of starts.slice(1)) err('start ノードは1つだけにしてください', { node: s.id });
@@ -333,7 +376,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 			}
 		}
 		if (n.type === 'merge') {
-			const ins = schema.edges.filter((e) => e.to === n.id).length;
+			const ins = inEdges(schema, n.id).length;
 			if (ins < 2) warn(`合流「${n.id}」に入る線が${ins}本です。合流は2本以上をまとめるときに使います`, { node: n.id });
 			if (outs.length === 0) warn(`合流「${n.id}」から線が出ていません`, { node: n.id });
 		}
@@ -343,13 +386,10 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		if (n.type === 'interrupt') {
 			if (outs.length === 0) warn(`割り込み「${n.id}」から線が出ていません`, { node: n.id });
 			// 割り込みはどこからでも起きるので、どの設問を通ったかは分からない
+			const where = `割り込み「${n.id}」`;
 			for (const ref of n.expr ? collectRefs(n.expr) : []) {
-				if (ref.kind === 'var') {
-					if (!varNames.has(ref.name)) err(`割り込み「${n.id}」: 変数「$${ref.name}」は vars に定義されていません`, { node: n.id });
-				} else if (ref.kind === 'param') {
-					if (!paramNames.has(ref.name)) err(`割り込み「${n.id}」: パラメーター「${ref.name}」は定義されていません`, { node: n.id });
-				} else {
-					err(`割り込み「${n.id}」: 条件では設問「${ref.name}」を参照できません。$変数 か ::パラメーター を使ってください`, { node: n.id });
+				if (checkRef(ref, where, { node: n.id })) {
+					err(`${where}: 条件では設問「${ref.name}」を参照できません。$変数 か ::パラメーター を使ってください`, { node: n.id });
 				}
 			}
 		}
@@ -391,27 +431,8 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		const where = `${edge.from} → ${edge.to}`;
 		const upstream = ancestors(schema, edge.from);
 		for (const ref of collectRefs(edge.expr)) {
-			if (ref.kind === 'var') {
-				if (!varNames.has(ref.name)) err(`${where}: 変数「$${ref.name}」は vars に定義されていません`, at);
-				continue;
-			}
-			if (ref.kind === 'param') {
-				if (ref.graph !== null && ref.graph !== schema.id) {
-					err(`${where}: 「${ref.graph}::${ref.name}」のグラフ名がこのスキーマの id(${schema.id})と違います`, at);
-				} else if (!paramNames.has(ref.name)) {
-					err(`${where}: パラメーター「${ref.name}」は定義されていません`, at);
-				}
-				continue;
-			}
-			const node = byId.get(ref.name);
-			if (!node) {
-				if (paramNames.has(ref.name)) {
-					warn(`${where}: パラメーターは「::${ref.name}」と書いてください(「${ref.name}」だけでも動きます)`, at);
-				} else {
-					err(`${where}: 「${ref.name}」というノードもパラメーターもありません`, at);
-				}
-				continue;
-			}
+			const node = checkRef(ref, where, at);
+			if (!node) continue;
 			if (node.type !== 'question') {
 				err(`${where}: 「${ref.name}」は設問ではないので値を参照できません`, at);
 			} else if (!upstream.has(ref.name)) {
@@ -423,19 +444,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 	}
 }
 
-/** パラメーターを参照している線(match の枝)の数 */
-export function paramUsage(schema: Schema, name: string): number {
-	const nodeIds = new Set(schema.nodes.map((n) => n.id));
-	return schema.edges.filter((e) =>
-		e.expr
-			? collectRefs(e.expr).some((r) =>
-					r.kind === 'param' ? r.name === name : r.kind === 'bare' && r.name === name && !nodeIds.has(name)
-				)
-			: false
-	).length;
-}
-
-export const hasErrors =(problems: Problem[]) => problems.some((p) => p.level === 'error');
+export const hasErrors = (problems: Problem[]) => problems.some((p) => p.level === 'error');
 
 /** 変数かパラメーターの指定 */
 export interface NamedRef {

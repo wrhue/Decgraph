@@ -6,7 +6,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import { collectRefs } from '#lib/core/expr.ts';
-	import { UID_RE } from '#lib/core/schema.ts';
+	import { uidProblem } from '#lib/core/schema.ts';
 	import type { AnswerType, NodeDef, Option, Schema } from '#lib/core/types.ts';
 	import type { NodeField } from '#lib/core/yaml-edit.ts';
 	import { ANSWER_LABEL, nodeKind } from '#lib/labels.ts';
@@ -43,10 +43,10 @@
 	const idError = $derived.by(() => {
 		const v = idDraft;
 		if (v === null || v === node.id) return null;
-		if (!UID_RE.test(v)) return '英小文字で始まる a-z, 0-9, _ の名前にしてください';
-		if (['true', 'false', 'else', 'contains', 'and', 'or', 'not'].includes(v)) return '予約語は使えません';
 		if (schema.nodes.some((n) => n.id === v)) return '同じ uid のノードがあります';
-		return null;
+		// 同じ名前にすると、条件式の中のその名前がパラメーターではなくこの質問を指すようになってしまう
+		if (schema.params.some((p) => p.name === v)) return '同じ名前のパラメーターがあります';
+		return uidProblem(v);
 	});
 	function commitId() {
 		if (idDraft !== null && !idError && idDraft !== node.id) onrename(node.id, idDraft);

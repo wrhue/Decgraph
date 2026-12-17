@@ -10,7 +10,6 @@
 
 	let {
 		param,
-		usage,
 		open,
 		ontoggle,
 		onupdate,
@@ -23,8 +22,6 @@
 		onpick
 	}: {
 		param: ParamDef;
-		/** このパラメーターを条件に使っている分岐の数 */
-		usage: number;
 		open: boolean;
 		ontoggle: () => void;
 		onupdate: (f: ParamFields) => void;
@@ -38,6 +35,9 @@
 		onspot: () => void;
 		onpick: (id: string) => void;
 	} = $props();
+
+	/** このパラメーターを条件に使っている分岐(線)の数 */
+	const usage = $derived(users.edges.length);
 
 	const fields = (patch: Partial<ParamFields>): ParamFields => ({
 		name: param.name,

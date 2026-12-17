@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluate, ExprError, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
 import { buildAnswerYaml, checkAnswer, initialParams, walk } from './play';
-import { hasErrors, paramUsage, parseSchema, refUsers } from './schema';
+import { hasErrors, parseSchema, refUsers } from './schema';
 import type { Value } from './types';
 import {
 	addParam,
@@ -338,7 +338,7 @@ describe('パラメーターとグラフ設定のGUI編集', () => {
 		const s = read(text);
 		expect(s.params).toEqual([{ name: 'area', type: 'text', default: 'US', label: '地域' }]);
 		expect(s.edges[10].when).toBe('plan == "pro" && ::area == "JP"');
-		expect(paramUsage(s, 'area')).toBe(1);
+		expect(refUsers(s, { kind: 'param', name: 'area' }).edges).toHaveLength(1);
 	});
 
 	it('型と既定値を変える。既定値 null と空の表示名は項目ごと消す', () => {
@@ -585,5 +585,51 @@ describe('質問ノードの大きさ', () => {
 		};
 		expect(size('何歳ですか?')).toEqual({ w: QUESTION_W, h: NODE_H });
 		expect(size('Kumo Studio を使った仕事の年間売上はいくらですか?(万円)')).toEqual({ w: QUESTION_W, h: NODE_H + LINE_H });
+	});
+});
+
+describe('条件式の参照チェック(分岐と割り込みで共通)', () => {
+	const text = (params: string, when: string) => `id: t
+version: 1
+params:
+${params}
+vars:
+  n: 0
+nodes:
+  - { id: start, type: start }
+  - { id: c, type: count, var: n }
+  - { id: q, type: question, answer: text }
+  - { id: i, type: interrupt, when: '${when}' }
+  - { id: r, type: result, label: R }
+edges:
+  - { from: start, to: c }
+  - { from: c, to: q }
+  - { from: q, to: r }
+  - { from: i, to: r }
+`;
+	const vip = '  vip: { type: boolean, default: true }';
+
+	it('割り込みの条件でも、パラメーターを素の名前で書ける(注意は出すがエラーにしない)', () => {
+		const r = parseSchema(text(vip, 'vip == true && $n >= 1'));
+		expect(hasErrors(r.problems)).toBe(false);
+		expect(r.problems.some((p) => p.level === 'warning' && p.message.includes('::vip'))).toBe(true);
+		// 実際の動きとも合っている
+		expect(walk(r.schema!, { vip: true }, {}, 0).interruptedBy).toBe('i');
+	});
+
+	it('割り込みの条件でも、グラフ名の違う参照や設問への参照はエラー', () => {
+		const messages = (when: string) =>
+			parseSchema(text(vip, when))
+				.problems.filter((p) => p.level === 'error')
+				.map((p) => p.message);
+		expect(messages('other::vip == true')[0]).toContain('グラフ名がこのスキーマの id');
+		expect(messages('q == "a"')[0]).toContain('設問「q」を参照できません');
+		expect(messages('nothing == 1')[0]).toContain('というノードもパラメーターもありません');
+	});
+
+	it('予約語はパラメーター名にできない(条件式の演算子と区別できなくなる)', () => {
+		const r = parseSchema(text('  contains: { type: text }', '$n >= 1'));
+		expect(r.problems.some((p) => p.level === 'error' && p.message.includes('予約語'))).toBe(true);
+		expect(r.schema!.params).toHaveLength(0);
 	});
 });
