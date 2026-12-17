@@ -9,7 +9,7 @@
 	import Play from '@lucide/svelte/icons/play';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import { buildAnswerYaml, initialParams, outcomeText, type WalkResult } from '#lib/core/play.ts';
+	import { breakdown, buildAnswerYaml, initialParams, outcomeText, type WalkResult } from '#lib/core/play.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import Zap from '@lucide/svelte/icons/zap';
@@ -68,6 +68,10 @@
 		schema && result ? buildAnswerYaml(schema, params, result, new Date()) : ''
 	);
 	const finished = $derived(!!result && !result.current);
+	const details = $derived(schema && result?.outcome ? breakdown(schema, result) : []);
+	/** 内訳の数値。小数は四捨五入し、増減には符号を付ける */
+	const num = (v: number, sign = false) =>
+		(sign && Math.round(v) > 0 ? '+' : '') + Math.round(v).toLocaleString('ja-JP');
 	/** 回答を画面用の日本語にする。選択肢は value ではなく label を出す */
 	function show(id: string, v: Value): string {
 		if (v === null) return '(未回答)';
@@ -171,6 +175,19 @@
 							{#if result.outcome.description}
 								<p class="outcome-desc">{outcomeText(schema, params, result, result.outcome.description)}</p>
 							{/if}
+							{#each details as d (d.var)}
+								<table class="breakdown">
+									<caption>{d.label}の内訳</caption>
+									<tbody>
+										{#each d.rows as r, i (i)}
+											<tr class:minus={r.delta < 0}><th>{r.label}</th><td>{num(r.delta, true)}</td></tr>
+										{/each}
+									</tbody>
+									<tfoot>
+										<tr><th>合計</th><td>{num(d.total)}</td></tr>
+									</tfoot>
+								</table>
+							{/each}
 							<code class="outcome-id">{result.outcome.id}</code>
 						</div>
 					{:else}
@@ -376,6 +393,45 @@
 		background: var(--rose-soft);
 		color: var(--rose-text);
 		font-size: 12px;
+	}
+	.breakdown {
+		width: 100%;
+		margin-top: 14px;
+		border-collapse: collapse;
+		font-size: 12.5px;
+	}
+	.breakdown caption {
+		padding-bottom: 4px;
+		color: var(--muted);
+		font-size: 11.5px;
+		font-weight: 600;
+		text-align: left;
+	}
+	.breakdown th,
+	.breakdown td {
+		padding: 4px 0;
+		border-bottom: 1px solid var(--line);
+		vertical-align: top;
+	}
+	.breakdown th {
+		color: var(--text-2);
+		font-weight: 400;
+		text-align: left;
+	}
+	.breakdown td {
+		padding-left: 12px;
+		font-variant-numeric: tabular-nums;
+		text-align: right;
+		white-space: nowrap;
+	}
+	.breakdown .minus td {
+		color: var(--ok);
+	}
+	.breakdown tfoot th,
+	.breakdown tfoot td {
+		border-bottom: none;
+		color: var(--text);
+		font-weight: 700;
 	}
 	.outcome-id {
 		display: inline-block;

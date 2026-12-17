@@ -3,7 +3,7 @@ import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { calc, evaluate, ExprError, fillTemplate, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
-import { buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk } from './play';
+import { breakdown, buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk } from './play';
 import { hasErrors, parseSchema, refUsers } from './schema';
 import type { Value } from './types';
 import {
@@ -752,5 +752,13 @@ edges:
 		}, 999);
 		expect(r.outcome?.id).toBe('quote');
 		expect(outcomeText(sc, { web_discount: true }, r, r.outcome?.label)).toBe('お見積もり: 年額 29,771 円');
+		// 内訳: 増減のあった加算ノードを通った順に。0 の項目(車両保険以外の特約など)は省く
+		const [b] = breakdown(sc, r);
+		expect(b.var).toBe('premium');
+		expect(b.rows.map((x) => x.node)).toEqual([
+			'p_base', 'p_coverage', 'p_vehicle', 'p_usage', 'p_driver', 'p_grade', 'p_gold', 'p_riders', 'p_web'
+		]);
+		expect(b.rows[0].delta).toBe(38000);
+		expect(b.rows.reduce((t, x) => t + x.delta, 0)).toBeCloseTo(b.total);
 	});
 });

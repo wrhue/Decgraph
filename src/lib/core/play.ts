@@ -19,6 +19,8 @@ export interface WalkResult {
 	vars: Record<string, number>;
 	/** 割り込みが起きたら、その割り込みノードのid */
 	interruptedBy: string | null;
+	/** 通った加算ノードと、そこで変数を増やした量(通った順)。判定結果の内訳に使う */
+	steps: { node: string; var: string; delta: number }[];
 }
 
 /**
@@ -41,7 +43,8 @@ export function walk(
 		current: null,
 		outcome: null,
 		vars: Object.fromEntries(schema.vars.map((v) => [v.name, v.default])),
-		interruptedBy: null
+		interruptedBy: null,
+		steps: []
 	};
 	const interrupts = schema.nodes.filter((n) => n.type === 'interrupt' && n.expr);
 
@@ -65,7 +68,9 @@ export function walk(
 			const by = node.byExpr
 				? calc(node.byExpr, { answers: res.values, params, nodeIds, vars: res.vars })
 				: (node.by ?? 1);
-			res.vars[node.var] = (res.vars[node.var] ?? 0) + (typeof by === 'number' ? by : 0);
+			const delta = typeof by === 'number' ? by : 0;
+			res.vars[node.var] = (res.vars[node.var] ?? 0) + delta;
+			res.steps.push({ node: node.id, var: node.var, delta });
 			// 変数が変わったら割り込みを YAML の順に調べ、最初に条件を満たしたものへ即座に跳ぶ(1回だけ)
 			if (!res.interruptedBy) {
 				const hit = interrupts.find((n) =>
@@ -104,6 +109,28 @@ export function outcomeText(
 	if (!text) return '';
 	const nodeIds = new Set(schema.nodes.map((n) => n.id));
 	return fillTemplate(text, { answers: result.values, params, nodeIds, vars: result.vars });
+}
+
+export interface Breakdown {
+	var: string;
+	label: string;
+	rows: { node: string; label: string; delta: number }[];
+	total: number;
+}
+
+/** 判定結果に出す内訳。変数ごとに、増減のあった加算ノードを通った順に並べる(0 は省く) */
+export function breakdown(schema: Schema, result: WalkResult): Breakdown[] {
+	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
+	return schema.vars
+		.map((v) => ({
+			var: v.name,
+			label: v.label ?? v.name,
+			rows: result.steps
+				.filter((s) => s.var === v.name && s.delta !== 0)
+				.map((s) => ({ node: s.node, label: byId.get(s.node)?.label ?? s.node, delta: s.delta })),
+			total: result.vars[v.name] ?? v.default
+		}))
+		.filter((b) => b.rows.length > 0);
 }
 
 export function isEmpty(v: Value | undefined): boolean {
