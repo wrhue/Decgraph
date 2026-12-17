@@ -1,6 +1,6 @@
 export type AnswerType = 'text' | 'number' | 'boolean' | 'select' | 'multi_select' | 'date';
 export type ParamType = 'text' | 'number' | 'boolean';
-export type NodeType = 'start' | 'question' | 'match' | 'result';
+export type NodeType = 'start' | 'question' | 'match' | 'merge' | 'result';
 
 export type Scalar = string | number | boolean;
 /** 回答・パラメーターの値。null は未回答。 */

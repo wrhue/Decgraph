@@ -13,7 +13,7 @@ export const TEMPLATES: Template[] = [
 	{
 		id: 'license',
 		name: 'ライセンス判定',
-		description: '法人の規模や NPO・教育機関などで複雑に分岐する、架空ソフトのライセンス判定',
+		description: '法人の規模や NPO・教育機関などで複雑に分岐し、合流ノードで束ねて 6 種類の判定に行き着く',
 		yaml: license
 	},
 	{

@@ -7,8 +7,15 @@ export const NODE_H = 62;
 /** match の出力ソケット1つあたりの幅 */
 export const SOCKET_W = 76;
 
-/** ノードの大きさ。match は分岐の数だけ横に広がる */
+/** 合流の入力ソケット1つあたりの幅 */
+export const INPUT_W = 40;
+
+/** ノードの大きさ。match は分岐の数だけ、merge は入力の数だけ横に広がる */
 export function nodeSize(schema: Schema, node: NodeDef): { w: number; h: number } {
+	if (node.type === 'merge') {
+		const n = Math.max(1, schema.edges.filter((e) => e.to === node.id).length);
+		return { w: Math.max(150, n * INPUT_W + 36), h: 46 };
+	}
 	if (node.type !== 'match') return { w: NODE_W, h: NODE_H };
 	const n = Math.max(1, outEdges(schema, node.id).length);
 	return { w: Math.max(NODE_W, n * SOCKET_W + 24), h: 70 };

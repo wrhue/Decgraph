@@ -4,6 +4,7 @@ import CalendarDays from '@lucide/svelte/icons/calendar-days';
 import CircleDot from '@lucide/svelte/icons/circle-dot';
 import Flag from '@lucide/svelte/icons/flag';
 import Hash from '@lucide/svelte/icons/hash';
+import Merge from '@lucide/svelte/icons/merge';
 import ListChecks from '@lucide/svelte/icons/list-checks';
 import Split from '@lucide/svelte/icons/split';
 import ToggleRight from '@lucide/svelte/icons/toggle-right';
@@ -41,6 +42,7 @@ const ANSWER_ICON: Record<AnswerType, Icon> = {
 export function nodeKind(node: NodeDef): { label: string; icon: Icon } {
 	if (node.type === 'start') return { label: '開始', icon: Flag };
 	if (node.type === 'match') return { label: '分岐', icon: Split };
+	if (node.type === 'merge') return { label: '合流', icon: Merge };
 	if (node.type === 'result') return { label: '判定', icon: BadgeCheck };
 	const a = node.answer ?? 'text';
 	return { label: ANSWER_LABEL[a], icon: ANSWER_ICON[a] };

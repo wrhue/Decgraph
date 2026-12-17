@@ -164,12 +164,12 @@ export function parseSchema(text: string): ParseResult {
 		if (RESERVED.has(nid)) return err(`「${nid}」は予約語なので id に使えません`);
 		if (byId.has(nid)) return err(`id「${nid}」が重複しています`, { node: nid });
 		const type = n.type;
-		if (type !== 'start' && type !== 'question' && type !== 'match' && type !== 'result') {
-			return err(`「${nid}」の type は start / question / match / result のいずれかです`);
+		if (!(['start', 'question', 'match', 'merge', 'result'] as unknown[]).includes(type)) {
+			return err(`「${nid}」の type は start / question / match / merge / result のいずれかです`);
 		}
 		const node: NodeDef = {
 			id: nid,
-			type,
+			type: type as NodeDef['type'],
 			label: typeof n.label === 'string' ? n.label : undefined,
 			description: typeof n.description === 'string' ? n.description : undefined,
 			required: n.required !== false
@@ -280,6 +280,11 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 			if (elseAt >= 0 && elseAt < outs.length - 1) {
 				warn(`match「${n.id}」: else より後の枝には進みません`, { node: n.id });
 			}
+		}
+		if (n.type === 'merge') {
+			const ins = schema.edges.filter((e) => e.to === n.id).length;
+			if (ins < 2) warn(`合流「${n.id}」に入る線が${ins}本です。合流は2本以上をまとめるときに使います`, { node: n.id });
+			if (outs.length === 0) warn(`合流「${n.id}」から線が出ていません`, { node: n.id });
 		}
 		if (paramNames.has(n.id)) {
 			warn(`「${n.id}」はパラメーター名と同じです。式中の ${n.id} はノードを、::${n.id} はパラメーターを指します`, {

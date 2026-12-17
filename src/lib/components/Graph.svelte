@@ -34,11 +34,34 @@
 	const positions = $derived(layout(schema));
 	// ノードの顔ぶれか分岐の数が変わったら作り直して全体を画面に収める
 	const structureKey = $derived(
-		schema.nodes.map((n) => `${n.id}:${outEdges(schema, n.id).length}`).join(',')
+		schema.nodes
+			.map((n) => `${n.id}:${outEdges(schema, n.id).length}:${schema.edges.filter((e) => e.to === n.id).length}`)
+			.join(',')
 	);
 
 	let nodes = $state.raw<FlowNodeType[]>([]);
 	let edges = $state.raw<Edge[]>([]);
+
+	/**
+	 * 合流に入る線を、出どころのノードの横位置順に並べる(左のソケットに左からの線)。
+	 * 合流の入力順には意味がないので、交差が減るように並べ替えてよい。
+	 */
+	const mergeInputs = $derived.by(() => {
+		const center = (id: string) => {
+			const n = schema.nodes.find((x) => x.id === id);
+			return (positions[id]?.x ?? 0) + (n ? nodeSize(schema, n).w / 2 : 0);
+		};
+		const out = new Map<string, number[]>();
+		for (const n of schema.nodes) {
+			if (n.type !== 'merge') continue;
+			const ins = schema.edges.filter((e) => e.to === n.id);
+			out.set(
+				n.id,
+				[...ins].sort((a, b) => center(a.from) - center(b.from) || a.index - b.index).map((e) => e.index)
+			);
+		}
+		return out;
+	});
 
 	$effect(() => {
 		const visited = new Set(result?.visited);
@@ -68,6 +91,7 @@
 					problem: level(node.id),
 					width: w,
 					height: h,
+					inputs: (mergeInputs.get(node.id) ?? []).map((i) => ({ taken: taken.has(i) })),
 					branches: outs.map((e, i) => ({
 						name: e.isElse ? 'else' : String(i + 1),
 						when: e.when ?? '',
@@ -86,6 +110,7 @@
 				source: e.from,
 				sourceHandle: match ? `b${outEdges(schema, e.from).indexOf(e)}` : undefined,
 				target: e.to,
+				targetHandle: mergeInputs.has(e.to) ? `in${mergeInputs.get(e.to)!.indexOf(e.index)}` : undefined,
 				label: match ? (e.isElse ? 'それ以外' : (e.when ?? '?')) : undefined,
 				class: [broken ? 'broken' : taken.has(e.index) ? 'taken' : '', e.isElse ? 'else' : '']
 					.join(' ')

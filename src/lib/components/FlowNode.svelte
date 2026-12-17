@@ -19,6 +19,8 @@
 		height: number;
 		/** match のみ。出力ソケットの並び */
 		branches: Branch[];
+		/** merge のみ。入力ソケットの並び(taken = 再生中にここから来た) */
+		inputs: { taken: boolean }[];
 	};
 	export type FlowNodeType = Node<FlowNodeData, 'dg'>;
 </script>
@@ -51,7 +53,18 @@
 	style:width="{data.width}px"
 	style:height="{data.height}px"
 >
-	{#if node.type !== 'start'}
+	{#if node.type === 'merge'}
+		{#each data.inputs.length ? data.inputs : [{ taken: false }] as input, i (i)}
+			<Handle
+				type="target"
+				position={Position.Top}
+				id={`in${i}`}
+				class={input.taken ? 'taken' : ''}
+				style={`left: ${((i + 0.5) / Math.max(1, data.inputs.length)) * 100}%`}
+				isConnectable={false}
+			/>
+		{/each}
+	{:else if node.type !== 'start'}
 		<Handle type="target" position={Position.Top} />
 	{/if}
 
@@ -171,6 +184,51 @@
 		border-radius: 50%;
 		background: var(--ok-soft);
 		color: var(--ok);
+	}
+
+	/* 合流: 紫のカプセル型。入力ごとに上辺へソケットを並べる */
+	.node.merge {
+		--merge: #7c3aed;
+		justify-content: center;
+		padding: 0 14px;
+		border: 1.5px solid #c4b5fd;
+		border-radius: 999px;
+		background: #f7f3ff;
+	}
+	.node.merge .body {
+		justify-content: center;
+		width: auto;
+		gap: 8px;
+	}
+	.node.merge .icon {
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		background: var(--merge);
+		color: #fff;
+	}
+	.node.merge .text {
+		flex: none;
+		max-width: 100%;
+	}
+	.node.merge .head {
+		gap: 6px;
+	}
+	.node.merge .kind {
+		color: var(--merge);
+		font-weight: 600;
+	}
+	.node.merge .label {
+		font-size: 11px;
+	}
+	.node.merge :global(.svelte-flow__handle-top) {
+		width: 11px;
+		height: 11px;
+		background: var(--merge);
+	}
+	.node.merge.visited {
+		border-color: var(--accent);
+		background: var(--accent-softer);
 	}
 
 	/* 判定: 緑の帯付き。行き止まりなので下にソケットは無い */
