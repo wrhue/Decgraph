@@ -34,6 +34,12 @@
 	--shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
 	--shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 4px 14px rgb(15 23 42 / 0.06);
 
+	/* すりガラスのペーン。後ろのフロー図が透けて、ズームしたときの位置関係がわかる */
+	--glass: rgb(255 255 255 / 0.52);
+	--glass-strong: rgb(255 255 255 / 0.84);
+	--glass-line: rgb(210 216 226 / 0.85);
+	--glass-blur: blur(7px) saturate(1.4);
+
 	--sans: 'Noto Sans JP', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', system-ui,
 		sans-serif;
 	--mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
@@ -241,8 +247,15 @@ select.field {
 	gap: 8px;
 	height: 44px;
 	padding: 0 14px;
-	border-bottom: 1px solid var(--line);
-	background: var(--surface);
+	border-bottom: 1px solid var(--glass-line);
+	background: transparent;
+}
+
+/* すりガラスのペーン(フロー図の上に重ねる) */
+.glass {
+	background: var(--glass);
+	-webkit-backdrop-filter: var(--glass-blur);
+	backdrop-filter: var(--glass-blur);
 }
 .panel-title {
 	margin: 0;

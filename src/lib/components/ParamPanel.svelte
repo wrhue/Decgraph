@@ -89,7 +89,7 @@
 	};
 </script>
 
-<aside class="panel">
+<aside class="panel glass">
 	<div class="panel-head">
 		<SlidersHorizontal size={15} strokeWidth={2} />
 		<h2 class="panel-title">グラフ</h2>
@@ -219,11 +219,12 @@
 
 <style>
 	.panel {
+		position: relative;
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
 		min-height: 0;
-		background: var(--surface);
-		border-right: 1px solid var(--line);
+		border-right: 1px solid var(--glass-line);
 	}
 	.scroll {
 		flex: 1;

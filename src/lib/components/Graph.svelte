@@ -5,7 +5,10 @@
 	import type { WalkResult } from '#lib/core/play.ts';
 	import { outEdges, type RefUsers } from '#lib/core/schema.ts';
 	import FlowFocus from './FlowFocus.svelte';
-	import type { Problem, Schema } from '#lib/core/types.ts';
+	import type { Option, Problem, Schema } from '#lib/core/types.ts';
+	import type { NodeField } from '#lib/core/yaml-edit.ts';
+	import QuestionInspector from './QuestionInspector.svelte';
+	import type { Insets } from './FlowFocus.svelte';
 	import FlowEdge, { type FlowEdgeType } from './FlowEdge.svelte';
 	import FlowNode, { type FlowNodeType } from './FlowNode.svelte';
 	import MatchInspector from './MatchInspector.svelte';
@@ -19,7 +22,11 @@
 		onselect,
 		selected = $bindable(null),
 		spotlight = null,
-		focus = null
+		focus = null,
+		onfield,
+		onoptions,
+		onrename,
+		insets = { top: 0, right: 0, bottom: 0, left: 0 }
 	}: {
 		schema: Schema;
 		problems: Problem[];
@@ -37,7 +44,23 @@
 		spotlight?: RefUsers | null;
 		/** このノードたちが画面に収まるように動かす。seq を変えると同じノードでももう一度 */
 		focus?: { ids: string[]; seq: number } | null;
+		/** 質問エディタからの書き換え */
+		onfield: (id: string, key: NodeField, value: string | boolean | null) => void;
+		onoptions: (id: string, options: Option[] | null) => void;
+		onrename: (oldId: string, newId: string) => void;
+		/** 図の上に重なっているペーンの幅・高さ(px)。全体表示や浮きパネルはこの内側に収める */
+		insets?: Insets;
 	} = $props();
+
+	const selectedQuestion = $derived(
+		schema.nodes.find((n) => n.id === selected && n.type === 'question') ?? null
+	);
+	const fitPadding = $derived({
+		top: `${insets.top + 24}px`,
+		right: `${insets.right + 24}px`,
+		bottom: `${insets.bottom + 24}px`,
+		left: `${insets.left + 24}px`
+	} as const);
 
 	const nodeTypes = { dg: FlowNode };
 	const edgeTypes = { dg: FlowEdge };
@@ -164,7 +187,13 @@
 	});
 </script>
 
-<div class="graph">
+<div
+	class="graph"
+	style:--in-top="{insets.top}px"
+	style:--in-right="{insets.right}px"
+	style:--in-bottom="{insets.bottom}px"
+	style:--in-left="{insets.left}px"
+>
 	{#key structureKey}
 		<SvelteFlow
 			bind:nodes
@@ -172,7 +201,7 @@
 			{nodeTypes}
 			{edgeTypes}
 			fitView
-			fitViewOptions={{ padding: 0.15 }}
+			fitViewOptions={{ padding: fitPadding }}
 			forceColorMode="light"
 			minZoom={0.2}
 			nodesConnectable={false}
@@ -191,7 +220,7 @@
 		>
 			<Background variant={BackgroundVariant.Lines} gap={24} />
 			<Controls showLock={false} />
-			<FlowFocus {focus} />
+			<FlowFocus {focus} {insets} />
 		</SvelteFlow>
 	{/key}
 
@@ -199,8 +228,22 @@
 		<div class="inspector">
 			<MatchInspector {schema} matchId={selectedMatch.id} {onwhen} onclose={() => (selected = null)} />
 		</div>
+	{:else if selectedQuestion}
+		<div class="inspector">
+			<QuestionInspector
+				{schema}
+				node={selectedQuestion}
+				{onfield}
+				{onoptions}
+				onrename={(oldId, newId) => {
+					onrename(oldId, newId);
+					selected = newId;
+				}}
+				onclose={() => (selected = null)}
+			/>
+		</div>
 	{:else}
-		<p class="tip">分岐ノード(六角形)をクリックすると、条件を編集できます</p>
+		<p class="tip">質問や分岐のノードをクリックすると、ここで編集できます</p>
 	{/if}
 </div>
 
@@ -293,6 +336,7 @@
 		box-shadow: 0 0 0 3px rgb(37 99 235 / 0.25), var(--shadow);
 	}
 	.graph :global(.svelte-flow__controls) {
+		margin: 0 0 calc(var(--in-bottom) + 12px) calc(var(--in-left) + 12px);
 		overflow: hidden;
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
@@ -300,20 +344,24 @@
 	}
 	.inspector {
 		position: absolute;
-		top: 12px;
-		right: 12px;
-		width: min(400px, calc(100% - 24px));
-		max-height: calc(100% - 24px);
+		top: calc(var(--in-top) + 12px);
+		right: calc(var(--in-right) + 12px);
+		z-index: 5;
+		width: min(400px, calc(100% - var(--in-left) - var(--in-right) - 24px));
+		max-height: calc(100% - var(--in-top) - var(--in-bottom) - 24px);
 		overflow: auto;
-		border: 1px solid var(--line);
-		border-radius: 10px;
-		background: var(--surface);
+		border: 1px solid var(--glass-line);
+		border-radius: 12px;
+		background: var(--glass-strong);
 		box-shadow: var(--shadow);
+		-webkit-backdrop-filter: var(--glass-blur);
+		backdrop-filter: var(--glass-blur);
 	}
 	.tip {
 		position: absolute;
-		top: 12px;
-		right: 12px;
+		top: calc(var(--in-top) + 12px);
+		right: calc(var(--in-right) + 12px);
+		z-index: 5;
 		margin: 0;
 		padding: 5px 10px;
 		border-radius: 999px;

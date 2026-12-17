@@ -179,3 +179,86 @@ export function locateNode(text: string, id: string): { from: number; to: number
 	}
 	return null;
 }
+
+// ---------------------------------------------------------------- 質問ノード
+
+function nodeMap(doc: Document, id: string): YAMLMap | null {
+	const nodes = doc.get('nodes');
+	if (!isSeq(nodes)) return null;
+	const n = nodes.items.find((x) => isMap(x) && String(x.get('id')) === id);
+	return isMap(n) ? (n as YAMLMap) : null;
+}
+
+/** 並び順: 新しく足す項目は、この順で自分より前にある項目の直後に置く */
+const NODE_KEY_ORDER = ['id', 'type', 'label', 'description', 'answer', 'required', 'options', 'pos'];
+
+function setNodeKey(doc: Document, node: YAMLMap, key: string, value: unknown) {
+	if (node.has(key)) {
+		node.set(key, doc.createNode(value));
+		return;
+	}
+	const rank = (k: unknown) => NODE_KEY_ORDER.indexOf(String(isScalar(k) ? k.value : k));
+	const mine = rank(key);
+	let at = node.items.length;
+	for (let i = node.items.length - 1; i >= 0; i--) {
+		const r = rank(node.items[i].key);
+		if (r >= 0 && r < mine) {
+			at = i + 1;
+			break;
+		}
+		if (r > mine) at = i;
+	}
+	node.items.splice(at, 0, new Pair(doc.createNode(key), doc.createNode(value)));
+}
+
+export type NodeField = 'label' | 'description' | 'answer' | 'required';
+
+/** ノードの項目を書き換える。null / 空文字なら項目ごと消す。required は true が既定なので true のとき消す */
+export function setNodeField(text: string, id: string, key: NodeField, value: string | boolean | null): string {
+	return edit(text, (doc) => {
+		const node = nodeMap(doc, id);
+		if (!node) return false;
+		if (value === null || value === '' || (key === 'required' && value === true)) node.delete(key);
+		else setNodeKey(doc, node, key, value);
+		return true;
+	});
+}
+
+/** 選択肢を書き換える。1件ずつ `{ value, label }` の1行で書く。空配列なら項目ごと消す */
+export function setNodeOptions(
+	text: string,
+	id: string,
+	options: { value: string | number; label: string }[] | null
+): string {
+	return edit(text, (doc) => {
+		const node = nodeMap(doc, id);
+		if (!node) return false;
+		if (!options?.length) {
+			node.delete('options');
+			return true;
+		}
+		const seq = doc.createNode(
+			options.map((o) => (o.label && o.label !== String(o.value) ? { value: o.value, label: o.label } : { value: o.value }))
+		);
+		for (const item of seq.items) if (isMap(item)) item.flow = true;
+		setNodeKey(doc, node, 'options', seq);
+		return true;
+	});
+}
+
+/** ノードの uid を変え、線の from / to と、条件式の中の参照も新しい uid に書き換える */
+export function renameNode(text: string, oldId: string, newId: string): string {
+	return edit(text, (doc) => {
+		const node = nodeMap(doc, oldId);
+		if (!node || nodeIdSet(doc).has(newId)) return false;
+		node.set('id', newId);
+		const edges = doc.get('edges');
+		for (const e of isSeq(edges) ? edges.items : []) {
+			if (!isMap(e)) continue;
+			if (String(e.get('from')) === oldId) e.set('from', newId);
+			if (String(e.get('to')) === oldId) e.set('to', newId);
+		}
+		rewriteWhens(doc, (ref) => (ref.kind === 'bare' && ref.name === oldId ? newId : null));
+		return true;
+	});
+}

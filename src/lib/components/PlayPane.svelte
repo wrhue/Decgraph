@@ -231,7 +231,6 @@
 		flex: 1;
 		min-height: 0;
 		overflow: auto;
-		background: var(--bg);
 	}
 	.content {
 		max-width: 520px;
@@ -366,8 +365,7 @@
 		flex: 0 0 38%;
 		flex-direction: column;
 		min-height: 160px;
-		border-top: 1px solid var(--line);
-		background: var(--surface);
+		border-top: 1px solid var(--glass-line);
 	}
 	.dock-head {
 		display: flex;
@@ -396,7 +394,7 @@
 	.dock-body {
 		flex: 1;
 		min-height: 0;
-		background: var(--surface-2);
+		background: rgb(248 250 252 / 0.45);
 	}
 	.dock-empty {
 		margin: 0;

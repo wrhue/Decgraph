@@ -40,12 +40,12 @@
 	let view: EditorView | undefined;
 
 	const theme = EditorView.theme({
-		'&': { height: '100%', fontSize: '12.5px', backgroundColor: 'var(--surface)' },
+		'&': { height: '100%', fontSize: '12.5px', backgroundColor: 'transparent' },
 		'&.cm-focused': { outline: 'none' },
 		'.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.65' },
 		'.cm-content': { padding: '8px 0', caretColor: 'var(--accent)' },
 		'.cm-gutters': {
-			backgroundColor: 'var(--surface)',
+			backgroundColor: 'transparent',
 			color: '#c0c6d0',
 			border: 'none',
 			paddingLeft: '6px'

@@ -23,6 +23,9 @@
 		setEdgeWhen,
 		setGraphField,
 		locateNode,
+		renameNode,
+		setNodeField,
+		setNodeOptions,
 		setNodePos,
 		updateParam
 	} from '#lib/core/yaml-edit.ts';
@@ -63,6 +66,13 @@
 		focus = { ids: [id], seq: ++seq };
 		revealNode(id);
 	}
+
+	// --- 図の上に重なるペーンの大きさ(全体表示や浮きパネルをその内側に収める)
+	const SIDE_W = 288;
+	let headH = $state(0);
+	let sourceH = $state(0);
+	let playerW = $state(0);
+	const insets = $derived({ top: headH, right: playerW, bottom: sourceH, left: SIDE_W });
 
 	// --- 変数・パラメーターの注目(使っているノードを図で光らせる)
 	let spotlight = $state.raw<NamedRef | null>(null);
@@ -225,6 +235,37 @@
 	</header>
 
 	<main>
+		<!-- フロー図は main 全体に敷き、各ペーンはすりガラスで上に重ねる -->
+		<div class="canvas">
+			{#if schema}
+				<Graph
+					{schema}
+					{problems}
+					{result}
+					onmove={(moved) => {
+						yamlText = moved.reduce((text, m) => setNodePos(text, m.id, m.pos), yamlText);
+					}}
+					onwhen={(index, when) => (yamlText = setEdgeWhen(yamlText, index, when))}
+					onselect={revealNode}
+					bind:selected={selectedNode}
+					spotlight={spotUsers}
+					{focus}
+					{insets}
+					onfield={(id, key, value) => (yamlText = setNodeField(yamlText, id, key, value))}
+					onoptions={(id, options) => (yamlText = setNodeOptions(yamlText, id, options))}
+					onrename={(oldId, newId) => {
+						yamlText = renameNode(yamlText, oldId, newId);
+						selectedNode = newId;
+					}}
+				/>
+			{:else}
+				<div class="empty">
+					<TriangleAlert size={22} />
+					<p>YAMLの書き方に誤りがあるため、図を表示できません。<br />下のスキーマを確認してください。</p>
+				</div>
+			{/if}
+		</div>
+
 		{#if schema}
 			<ParamPanel
 				{schema}
@@ -238,13 +279,13 @@
 				onpick={pickNode}
 			/>
 		{:else}
-			<aside class="side-empty">
+			<aside class="side-empty glass">
 				<p class="hint">スキーマを読み込めると、ここでグラフの設定とパラメーターを編集できます。</p>
 			</aside>
 		{/if}
 
 		<section class="editor">
-			<div class="panel graph-panel">
+			<div class="panel graph-panel glass" bind:clientHeight={headH}>
 				<div class="panel-head">
 					<Workflow size={15} strokeWidth={2} />
 					<h2 class="panel-title">フロー図</h2>
@@ -253,31 +294,9 @@
 					{/if}
 					<span class="hint right">ドラッグで移動・ホイールでズーム</span>
 				</div>
-				<div class="graph">
-					{#if schema}
-						<Graph
-							{schema}
-							{problems}
-							{result}
-							onmove={(moved) => {
-								yamlText = moved.reduce((text, m) => setNodePos(text, m.id, m.pos), yamlText);
-							}}
-							onwhen={(index, when) => (yamlText = setEdgeWhen(yamlText, index, when))}
-							onselect={revealNode}
-							bind:selected={selectedNode}
-							spotlight={spotUsers}
-							{focus}
-						/>
-					{:else}
-						<div class="empty">
-							<TriangleAlert size={22} />
-							<p>YAMLの書き方に誤りがあるため、図を表示できません。<br />下のスキーマを確認してください。</p>
-						</div>
-					{/if}
-				</div>
 			</div>
 
-			<div class="panel source" class:open={showYaml}>
+			<div class="panel source glass" class:open={showYaml} bind:clientHeight={sourceH}>
 				<div class="panel-head">
 					<button class="toggle" aria-expanded={showYaml} onclick={() => (showYaml = !showYaml)}>
 						<span class="chev" class:closed={!showYaml}><ChevronDown size={15} /></span>
@@ -315,7 +334,7 @@
 			</div>
 		</section>
 
-		<section class="player">
+		<section class="player glass" bind:clientWidth={playerW}>
 			<PlayPane
 				{schema}
 				{problems}
@@ -475,30 +494,42 @@
 
 	/* ---------------- 本体 */
 	main {
+		position: relative;
 		display: grid;
 		grid-template-columns: 288px minmax(0, 1fr) minmax(360px, 30%);
 		min-height: 0;
 	}
-	.side-empty {
-		padding: 16px;
-		border-right: 1px solid var(--line);
-		background: var(--surface);
+	/* フロー図は main 全体の一番下の層。ペーンの下にも続いて見える */
+	.canvas {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
 	}
+	.side-empty {
+		position: relative;
+		z-index: 1;
+		padding: 16px;
+		border-right: 1px solid var(--glass-line);
+	}
+	/* 真ん中の列は、上の見出しと下のYAMLだけがペーン。間は図の操作をそのまま通す */
 	.editor {
+		position: relative;
+		z-index: 1;
 		display: flex;
 		flex-direction: column;
+		justify-content: space-between;
 		min-height: 0;
 		min-width: 0;
-		border-right: 1px solid var(--line);
+		pointer-events: none;
 	}
 	.panel {
 		display: flex;
 		flex-direction: column;
 		min-height: 0;
-		background: var(--surface);
+		pointer-events: auto;
 	}
 	.graph-panel {
-		flex: 1;
+		flex: none;
 	}
 	.right {
 		margin-left: auto;
@@ -527,7 +558,7 @@
 	.source {
 		flex: none;
 		max-height: 46vh;
-		border-top: 1px solid var(--line);
+		border-top: 1px solid var(--glass-line);
 	}
 	.source.open {
 		height: 38vh;
@@ -564,8 +595,8 @@
 		padding: 8px 14px;
 		overflow: auto;
 		list-style: none;
-		border-bottom: 1px solid var(--line);
-		background: var(--surface-2);
+		border-bottom: 1px solid var(--glass-line);
+		background: rgb(248 250 252 / 0.6);
 		font-size: 12px;
 		line-height: 1.5;
 	}
@@ -598,8 +629,10 @@
 
 	/* ---------------- 回答 */
 	.player {
+		position: relative;
+		z-index: 1;
 		min-height: 0;
-		background: var(--surface);
+		border-left: 1px solid var(--glass-line);
 	}
 
 	/* ---------------- ステータスバー */

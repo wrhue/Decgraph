@@ -14,7 +14,10 @@ import {
 	setGraphField,
 	setNodePos,
 	updateParam,
-	locateNode
+	locateNode,
+	renameNode,
+	setNodeField,
+	setNodeOptions
 } from './yaml-edit';
 
 const sample = readFileSync(new URL('../templates/survey.yaml', import.meta.url), 'utf8');
@@ -500,6 +503,44 @@ describe('判定・合流ノードとライセンス判定テンプレート', (
 		expect(p.reads).toEqual(['region_gate', 'startup_gate', 'gov_gate']);
 		expect(p.edges).toHaveLength(3);
 		expect(refUsers(s, { kind: 'param', name: 'campaign' }).reads).toEqual(['deployment_gate']);
+	});
+
+	it('質問エディタの書き戻し: 項目・選択肢・uid の変更', () => {
+		let t = setNodeField(licenseText, 'employees', 'label', '社員は何人?');
+		t = setNodeField(t, 'employees', 'required', false);
+		t = setNodeField(t, 'employees', 'description', null);
+		let sc = parseSchema(t).schema!;
+		let n = sc.nodes.find((x) => x.id === 'employees')!;
+		expect(n.label).toBe('社員は何人?');
+		expect(n.required).toBe(false);
+		expect(n.description).toBeUndefined();
+		// 追加した項目はラベルの近くに入り、コメントは残る
+		expect(t).toContain('    label: 社員は何人?\n    answer: number\n    required: false');
+		t = setNodeField(t, 'affiliates', 'description', '子会社を含む');
+		expect(t).toContain('    label: グループ会社や子会社でも使いますか?\n    description: 子会社を含む\n    answer: boolean');
+		expect(t).toContain('# Kumo Studio');
+
+		t = setNodeOptions(t, 'deployment', [
+			{ value: 'cloud', label: 'クラウド' },
+			{ value: 'onprem', label: 'onprem' }
+		]);
+		expect(t).toContain('- { value: cloud, label: クラウド }\n      - { value: onprem }');
+		sc = parseSchema(t).schema!;
+		expect(sc.nodes.find((x) => x.id === 'deployment')!.options).toEqual([
+			{ value: 'cloud', label: 'クラウド' },
+			{ value: 'onprem', label: 'onprem' }
+		]);
+
+		t = renameNode(t, 'employees', 'headcount');
+		const r = parseSchema(t);
+		expect(r.problems.filter((p) => p.level === 'error')).toEqual([]);
+		expect(t).toContain("when: 'headcount < ::seat_threshold'");
+		expect(t).toContain('{ from: as_corporate, to: headcount }');
+		expect(t).not.toMatch(/\bemployees\b/);
+		// 既にある uid には変えない
+		expect(renameNode(t, 'headcount', 'affiliates')).toBe(t);
+		n = r.schema!.nodes.find((x) => x.id === 'headcount')!;
+		expect(n.required).toBe(false);
 	});
 
 	it('ノードが書かれているYAMLの範囲を求められる', () => {
