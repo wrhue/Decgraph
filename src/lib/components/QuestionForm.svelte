@@ -4,6 +4,7 @@
 	import { untrack } from 'svelte';
 	import { checkAnswer, normalizeAnswer } from '#lib/core/play.ts';
 	import type { NodeDef, Scalar, Value } from '#lib/core/types.ts';
+	import HelpTip from './HelpTip.svelte';
 
 	let {
 		node,
@@ -46,7 +47,10 @@
 </script>
 
 <form onsubmit={submit}>
-	<label class="question" for="answer">{node.label ?? node.id}</label>
+	<div class="question-row">
+		<label class="question" for="answer">{node.label ?? node.id}</label>
+		{#if node.help}<HelpTip text={node.help} label="この質問のヘルプ" />{/if}
+	</div>
 	{#if node.description}<p class="desc">{node.description}</p>{/if}
 	<div class="meta">
 		{#if node.required}<span class="req">必須</span>{:else}<span>任意</span>{/if}
@@ -67,11 +71,19 @@
 			</div>
 		{:else if node.answer === 'select'}
 			{#each node.options ?? [] as o (o.value)}
-				<label class="option"><input type="radio" bind:group={choice} value={o.value} /> {o.label}</label>
+				<label class="option">
+					<input type="radio" bind:group={choice} value={o.value} />
+					<span class="option-label">{o.label}</span>
+					{#if o.help}<HelpTip text={o.help} label="「{o.label}」のヘルプ" />{/if}
+				</label>
 			{/each}
 		{:else if node.answer === 'multi_select'}
 			{#each node.options ?? [] as o (o.value)}
-				<label class="option"><input type="checkbox" bind:group={multi} value={o.value} /> {o.label}</label>
+				<label class="option">
+					<input type="checkbox" bind:group={multi} value={o.value} />
+					<span class="option-label">{o.label}</span>
+					{#if o.help}<HelpTip text={o.help} label="「{o.label}」のヘルプ" />{/if}
+				</label>
 			{/each}
 		{:else}
 			<!-- svelte-ignore a11y_autofocus -->
@@ -90,6 +102,17 @@
 </form>
 
 <style>
+	.question-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 4px;
+	}
+	.question-row :global(.help) {
+		margin-top: 3px;
+	}
+	.option-label {
+		flex: 1;
+	}
 	.question {
 		display: block;
 		font-size: 18px;

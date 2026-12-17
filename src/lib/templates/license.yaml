@@ -48,14 +48,14 @@ nodes:
   - id: usage_type
     type: question
     label: どのような立場で Kumo Studio を使いますか?
-    description: 個人事業主・フリーランスは「個人」を選んでください。法人化している場合は「企業・法人」です。勤め先の仕事で使う場合は、自分で購入するときも勤め先の立場を選びます。
+    help: 勤め先の仕事で使う場合は、自分で購入するときも勤め先の立場を選んでください。
     answer: select
     options:
-      - { value: personal, label: 個人(個人事業主・フリーランスを含む) }
-      - { value: company, label: 企業・法人 }
-      - { value: npo, label: NPO・非営利団体 }
-      - { value: education, label: 学校・教育機関 }
-      - { value: government, label: 官公庁・自治体 }
+      - { value: personal, label: 個人, help: 個人事業主・フリーランスもこちらです。 }
+      - { value: company, label: 企業・法人, help: 株式会社・合同会社・一般社団法人など。法人化した個人事業もこちらです。 }
+      - { value: npo, label: NPO・非営利団体, help: 法人格のない任意団体・ボランティア団体もこちらです。 }
+      - { value: education, label: 学校・教育機関, help: 国立大学法人・公立学校もこちらです。 }
+      - { value: government, label: 官公庁・自治体, help: 独立行政法人・公社もこちらです。 }
   - id: usage_gate
     type: match
 
@@ -70,7 +70,7 @@ nodes:
   - id: personal_revenue
     type: question
     label: Kumo Studio を使った仕事の年間売上はいくらですか?(万円)
-    description: 経費を引く前の金額を、万円単位で入力してください(1,000 万円なら 1000)。前の年の実績か、今年の見込みで構いません。
+    help: 経費を引く前の金額を、万円単位で入力してください(1,000 万円なら 1000)。前の年の実績か、今年の見込みで構いません。
     answer: number
   - id: revenue_gate
     type: match
@@ -82,21 +82,22 @@ nodes:
   - id: employees
     type: question
     label: 従業員は何人いますか?
-    description: 役員・パート・アルバイト・派遣を含みます。グループ会社は含みません。任意団体や独立行政法人の場合は、団体全体の人数です。
+    description: パート・アルバイト・派遣を含みます。グループ会社は含みません。
+    help: 役員も含みます。任意団体や独立行政法人の場合は、団体全体の人数です。
     answer: number
   - id: employee_gate
     type: match
   - id: founded_years
     type: question
     label: 設立から何年たっていますか?
-    description: 1 年未満なら 0 と入力してください。任意団体の場合は、活動を始めてからの年数です。
+    help: 1 年未満なら 0 と入力してください。任意団体の場合は、活動を始めてからの年数です。
     answer: number
   - id: startup_gate
     type: match
   - id: affiliates
     type: question
     label: グループ会社や子会社でも使いますか?
-    description: 親会社・子会社・関連会社など、資本関係のある別の会社の人も使う場合は「はい」です。
+    help: 親会社・子会社・関連会社など、資本関係のある別の会社の人も使う場合は「はい」です。
     answer: boolean
   - id: affiliates_gate
     type: match
@@ -117,12 +118,11 @@ nodes:
   - id: deployment
     type: question
     label: どこで動かしますか?
-    description: 一部でも自社のサーバーで動かす場合は「自社サーバー」か「両方」を選んでください。
     answer: select
     options:
       - { value: cloud, label: Kumo のクラウド }
-      - { value: onprem, label: 自社サーバー(オンプレミス) }
-      - { value: hybrid, label: 両方 }
+      - { value: onprem, label: 自社サーバー(オンプレミス), help: レンタルサーバーや他社のクラウドに自分で入れる場合もこちらです。 }
+      - { value: hybrid, label: 両方, help: 一部でも自社サーバーで動かすなら、こちらです。 }
   - id: deployment_gate
     type: match
 
@@ -130,10 +130,11 @@ nodes:
   - id: npo_type
     type: question
     label: 団体の種類を教えてください
-    description: 認定 NPO 法人は、所轄庁(都道府県・政令市)から認定を受けた NPO 法人です。わからない場合は「一般の NPO 法人」を選んでください。
     answer: select
     options:
-      - { value: certified, label: 認定 NPO 法人・特例認定 NPO 法人 }
+      - value: certified
+        label: 認定 NPO 法人・特例認定 NPO 法人
+        help: 所轄庁(都道府県・政令市)から認定を受けた NPO 法人です。わからない場合は「一般の NPO 法人」を選んでください。
       - { value: general, label: 一般の NPO 法人 }
       - { value: voluntary, label: 法人格のない任意団体・ボランティア団体 }
   - id: npo_gate
@@ -141,7 +142,7 @@ nodes:
   - id: npo_staff
     type: question
     label: 有給の職員は何人いますか?
-    description: パートの職員を含みます。無給のボランティアや理事は含みません。
+    help: パートの職員を含みます。無給のボランティアや理事は含みません。
     answer: number
   - id: npo_staff_gate
     type: match
@@ -154,7 +155,7 @@ nodes:
   - id: edu_purpose
     type: question
     label: 主な用途はどれですか?
-    description: いくつかの用途で使う場合は、いちばん多い用途を選んでください。
+    help: いくつかの用途で使う場合は、いちばん多い用途を選んでください。
     answer: select
     options:
       - { value: class, label: 授業・演習 }
@@ -165,14 +166,14 @@ nodes:
   - id: students
     type: question
     label: 使う学生は何人ですか?
-    description: 1 年間に使う学生の合計です。教員は含みません。
+    help: 1 年間に使う学生の合計です。教員は含みません。
     answer: number
   - id: students_gate
     type: match
   - id: joint_research
     type: question
     label: 企業との共同研究や受託研究で使いますか?
-    description: 企業から研究費を受けている研究や、成果を企業に渡す研究なら「はい」です。
+    help: 企業から研究費を受けている研究や、成果を企業に渡す研究なら「はい」です。
     answer: boolean
   - id: research_gate
     type: match
@@ -185,12 +186,11 @@ nodes:
   - id: gov_level
     type: question
     label: 機関の種類を教えてください
-    description: 国立大学法人・公立学校は、前の質問で「学校・教育機関」を選んでください。
     answer: select
     options:
       - { value: national, label: 国の機関 }
-      - { value: local, label: 地方自治体 }
-      - { value: agency, label: 独立行政法人・公社など }
+      - { value: local, label: 地方自治体, help: 都道府県・市区町村と、その役所の部署です。 }
+      - { value: agency, label: 独立行政法人・公社など, help: 国立大学法人は、前の質問で「学校・教育機関」を選んでください。 }
   - id: gov_gate
     type: match
   - id: c_agency

@@ -184,7 +184,7 @@ export function locateNode(text: string, id: string): { from: number; to: number
 // ---------------------------------------------------------------- 質問ノード
 
 /** 並び順: 新しく足す項目は、この順で自分より前にある項目の直後に置く */
-const NODE_KEY_ORDER = ['id', 'type', 'label', 'description', 'answer', 'required', 'options', 'pos'];
+const NODE_KEY_ORDER = ['id', 'type', 'label', 'description', 'help', 'answer', 'required', 'options', 'pos'];
 
 function setNodeKey(doc: Document, node: YAMLMap, key: string, value: unknown) {
 	if (node.has(key)) {
@@ -205,7 +205,7 @@ function setNodeKey(doc: Document, node: YAMLMap, key: string, value: unknown) {
 	node.items.splice(at, 0, new Pair(doc.createNode(key), doc.createNode(value)));
 }
 
-export type NodeField = 'label' | 'description' | 'answer' | 'required';
+export type NodeField = 'label' | 'description' | 'help' | 'answer' | 'required';
 
 /** ノードの項目を書き換える。null / 空文字なら項目ごと消す。required は true が既定なので true のとき消す */
 export function setNodeField(text: string, id: string, key: NodeField, value: string | boolean | null): string {
@@ -218,11 +218,11 @@ export function setNodeField(text: string, id: string, key: NodeField, value: st
 	});
 }
 
-/** 選択肢を書き換える。1件ずつ `{ value, label }` の1行で書く。空配列なら項目ごと消す */
+/** 選択肢を書き換える。1件ずつ `{ value, label, help }` の1行で書く。空配列なら項目ごと消す */
 export function setNodeOptions(
 	text: string,
 	id: string,
-	options: { value: string | number; label: string }[] | null
+	options: { value: string | number; label: string; help?: string }[] | null
 ): string {
 	return edit(text, (doc) => {
 		const node = nodeMap(doc, id);
@@ -231,8 +231,13 @@ export function setNodeOptions(
 			node.delete('options');
 			return true;
 		}
+		// GUI では help を編集しないが、YAML に書いてあれば消さずに残す
 		const seq = doc.createNode(
-			options.map((o) => (o.label && o.label !== String(o.value) ? { value: o.value, label: o.label } : { value: o.value }))
+			options.map((o) => ({
+				value: o.value,
+				...(o.label && o.label !== String(o.value) && { label: o.label }),
+				...(o.help && { help: o.help })
+			}))
 		);
 		for (const item of seq.items) if (isMap(item)) item.flow = true;
 		setNodeKey(doc, node, 'options', seq);

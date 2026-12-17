@@ -146,6 +146,18 @@
 		></textarea>
 	</label>
 
+	<label class="row">
+		<span>ヘルプ</span>
+		<textarea
+			class="field"
+			rows="2"
+			value={node.help ?? ''}
+			placeholder="質問文の横の「?」にマウスを乗せると出る解説(任意)"
+			onchange={(e) => onfield(node.id, 'help', e.currentTarget.value.trim() || null)}
+			onkeydown={keys}
+		></textarea>
+	</label>
+
 	<div class="row">
 		<span>回答の種類</span>
 		<div class="types" role="group" aria-label="回答の種類">

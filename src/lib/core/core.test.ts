@@ -515,9 +515,9 @@ describe('判定・合流ノードとライセンス判定テンプレート', (
 		expect(n.required).toBe(false);
 		expect(n.description).toBeUndefined();
 		// 追加した項目はラベルの近くに入り、コメントは残る
-		expect(t).toContain('    label: 社員は何人?\n    answer: number\n    required: false');
+		expect(t).toContain('    label: 社員は何人?\n    help: 役員も含みます。任意団体や独立行政法人の場合は、団体全体の人数です。\n    answer: number\n    required: false');
 		t = setNodeField(t, 'affiliates', 'description', '子会社を含む');
-		expect(t).toContain('    label: グループ会社や子会社でも使いますか?\n    description: 子会社を含む\n    answer: boolean');
+		expect(t).toContain('    label: グループ会社や子会社でも使いますか?\n    description: 子会社を含む\n    help: 親会社・子会社・関連会社など、資本関係のある別の会社の人も使う場合は「はい」です。\n    answer: boolean');
 		expect(t).toContain('# Kumo Studio');
 
 		t = setNodeOptions(t, 'deployment', [
@@ -631,5 +631,43 @@ edges:
 		const r = parseSchema(text('  contains: { type: text }', '$n >= 1'));
 		expect(r.problems.some((p) => p.level === 'error' && p.message.includes('予約語'))).toBe(true);
 		expect(r.schema!.params).toHaveLength(0);
+	});
+});
+
+describe('ヘルプ(help)', () => {
+	const src = `id: h
+version: '1'
+nodes:
+  - { id: start, type: start }
+  - id: kind
+    type: question
+    label: 立場は?
+    help: 勤め先の立場を選びます
+    answer: select
+    options:
+      - { value: personal, label: 個人, help: 個人事業主もこちら }
+      - { value: company, label: 企業 }
+edges:
+  - { from: start, to: kind }
+`;
+	it('質問と選択肢の help を読む', () => {
+		const node = parseSchema(src).schema!.nodes.find((n) => n.id === 'kind')!;
+		expect(node.help).toBe('勤め先の立場を選びます');
+		expect(node.options).toEqual([
+			{ value: 'personal', label: '個人', help: '個人事業主もこちら' },
+			{ value: 'company', label: '企業' }
+		]);
+	});
+	it('GUI で選択肢を書き換えても、選択肢の help は消えない', () => {
+		const node = parseSchema(src).schema!.nodes.find((n) => n.id === 'kind')!;
+		const next = setNodeOptions(src, 'kind', node.options!.map((o, i) => (i === 1 ? { ...o, label: '企業・法人' } : o)));
+		const opts = parseSchema(next).schema!.nodes.find((n) => n.id === 'kind')!.options;
+		expect(opts?.[0].help).toBe('個人事業主もこちら');
+		expect(opts?.[1].label).toBe('企業・法人');
+	});
+	it('ライセンス判定テンプレートの「個人」に個人事業主のヘルプがある', () => {
+		const t = readFileSync('src/lib/templates/license.yaml', 'utf8');
+		const q = parseSchema(t).schema!.nodes.find((n) => n.id === 'usage_type')!;
+		expect(q.options?.find((o) => o.value === 'personal')?.help).toContain('個人事業主');
 	});
 });

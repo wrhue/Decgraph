@@ -247,6 +247,7 @@ export function parseSchema(text: string): ParseResult {
 			}
 		}
 		if (type === 'question') {
+			if (typeof n.help === 'string') node.help = n.help;
 			node.answer = n.answer as AnswerType;
 			if (!ANSWER_TYPES.includes(node.answer)) {
 				err(`「${nid}」の answer は ${ANSWER_TYPES.join(' / ')} のいずれかです`, { node: nid });
@@ -258,7 +259,11 @@ export function parseSchema(text: string): ParseResult {
 					if (typeof o === 'string' || typeof o === 'number') {
 						options.push({ value: o, label: String(o) });
 					} else if (isRec(o) && (typeof o.value === 'string' || typeof o.value === 'number')) {
-						options.push({ value: o.value, label: String(o.label ?? o.value) });
+						options.push({
+							value: o.value,
+							label: String(o.label ?? o.value),
+							...(typeof o.help === 'string' && { help: o.help })
+						});
 					} else {
 						err(`「${nid}」の options に不正な要素があります`, { node: nid });
 					}

@@ -9,6 +9,8 @@ export type Value = Scalar | Scalar[] | null;
 export interface Option {
 	value: string | number;
 	label: string;
+	/** 選択肢の横の「?」にマウスを乗せると出る解説 */
+	help?: string;
 }
 
 export interface ParamDef {
@@ -31,6 +33,8 @@ export interface NodeDef {
 	label?: string;
 	/** 補足説明。question では質問の下に、result では判定の説明として出す */
 	description?: string;
+	/** question のみ。質問文の横の「?」にマウスを乗せると出る解説 */
+	help?: string;
 	/** question のみ */
 	answer?: AnswerType;
 	/** select / multi_select のみ */

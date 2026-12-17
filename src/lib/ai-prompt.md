@@ -6,7 +6,7 @@ Decgraph は、質問リストを DAG(有向非巡回グラフ)として定義�
 
 以下の仕様を厳密に守り、**YAMLのコードブロック1つだけ**を出力してください。
 
-**回答者の目に触れる文(`title`、`label`、`description`、選択肢の `label`、パラメーターの `label`)はすべて日本語で書いてください。**
+**回答者の目に触れる文(`title`、`label`、`description`、`help`、選択肢の `label` と `help`、パラメーターの `label`)はすべて日本語で書いてください。**
 `id`、選択肢の `value`、条件式は英小文字の snake_case のままにします。
 
 ## 全体の形
@@ -69,9 +69,10 @@ edges:
 | --- | --- |
 | `label` | 質問文 |
 | `answer` | `text` / `number` / `boolean` / `select` / `multi_select` / `date` |
-| `options` | `select` と `multi_select` で必須。`[{ value: music, label: 音楽 }]` の形で、`label` は日本語にする |
+| `options` | `select` と `multi_select` で必須。`[{ value: music, label: 音楽 }]` の形で、`label` は日本語にする。迷いそうな選択肢には `help` を付けられる(`{ value: personal, label: 個人, help: 個人事業主もこちらです。 }`) |
 | `required` | 省略時 `true`。任意回答にするなら `false` |
-| `description` | 省略可。質問の下に出す補足説明 |
+| `description` | 省略可。質問の下に常に出す短い補足 |
+| `help` | 省略可。質問文の横の「?」にマウスを乗せると出る解説。区分の選び方・数え方・単位など、回答者が迷いそうなところに書く |
 
 ### 変数と割り込みの例
 
