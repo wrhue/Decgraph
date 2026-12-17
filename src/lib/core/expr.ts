@@ -1,0 +1,248 @@
+// match の条件式。比較・論理演算・括弧だけの小さな言語。
+//
+//   or      := and ('||' and)*
+//   and     := not ('&&' not)*
+//   not     := '!' not | cmp
+//   cmp     := primary (('==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains') primary)?
+//   primary := 数値 | 文字列 | true | false | 参照 | '(' or ')'
+//   参照    := uid | '::' name | graphid '::' name
+
+import type { Scalar, Value } from './types';
+
+export type CmpOp = '==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains';
+export const CMP_OPS: CmpOp[] = ['==', '!=', '>', '>=', '<', '<=', 'contains'];
+
+export type Expr =
+	| { k: 'lit'; value: Scalar }
+	/** 接頭辞なしの名前。ノードの回答、無ければパラメーター */
+	| { k: 'ref'; name: string }
+	/** `::name` または `graphid::name` */
+	| { k: 'param'; graph: string | null; name: string }
+	| { k: 'not'; e: Expr }
+	| { k: 'logic'; op: '&&' | '||'; l: Expr; r: Expr }
+	| { k: 'cmp'; op: CmpOp; l: Expr; r: Expr };
+
+export type Ref =
+	| { kind: 'bare'; name: string }
+	| { kind: 'param'; graph: string | null; name: string };
+
+export class ExprError extends Error {}
+
+type Tok =
+	| { t: 'num'; v: number }
+	| { t: 'str'; v: string }
+	| { t: 'id'; v: string }
+	| { t: 'op'; v: string };
+
+const OPS = ['::', '==', '!=', '>=', '<=', '&&', '||', '>', '<', '!', '(', ')'];
+const WORD_HINTS: Record<string, string> = { and: '&&', or: '||', not: '!' };
+
+function tokenize(src: string): Tok[] {
+	const toks: Tok[] = [];
+	let i = 0;
+	while (i < src.length) {
+		const c = src[i];
+		if (/\s/.test(c)) {
+			i++;
+			continue;
+		}
+		const num = /^-?\d+(\.\d+)?/.exec(src.slice(i));
+		if (num) {
+			toks.push({ t: 'num', v: Number(num[0]) });
+			i += num[0].length;
+			continue;
+		}
+		if (c === '"' || c === "'") {
+			let j = i + 1;
+			let s = '';
+			while (j < src.length && src[j] !== c) {
+				if (src[j] === '\\' && j + 1 < src.length) j++;
+				s += src[j];
+				j++;
+			}
+			if (j >= src.length) throw new ExprError(`文字列が閉じられていません(${i + 1}文字目)`);
+			toks.push({ t: 'str', v: s });
+			i = j + 1;
+			continue;
+		}
+		const op = OPS.find((o) => src.startsWith(o, i));
+		if (op) {
+			toks.push({ t: 'op', v: op });
+			i += op.length;
+			continue;
+		}
+		const id = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i));
+		if (id) {
+			toks.push({ t: 'id', v: id[0] });
+			i += id[0].length;
+			continue;
+		}
+		if (c === '=') throw new ExprError(`「=」は使えません。等しいかの比較は「==」です(${i + 1}文字目)`);
+		throw new ExprError(`使えない文字「${c}」があります(${i + 1}文字目)`);
+	}
+	return toks;
+}
+
+export function parseExpr(src: string): Expr {
+	const toks = tokenize(src);
+	let p = 0;
+	const peek = () => toks[p] as Tok | undefined;
+	const isOp = (v: string) => peek()?.t === 'op' && peek()?.v === v;
+	const show = (t: Tok | undefined) => (t ? `「${t.v}」` : '式の終わり');
+
+	function or(): Expr {
+		let l = and();
+		while (isOp('||')) {
+			p++;
+			l = { k: 'logic', op: '||', l, r: and() };
+		}
+		return l;
+	}
+	function and(): Expr {
+		let l = not();
+		while (isOp('&&')) {
+			p++;
+			l = { k: 'logic', op: '&&', l, r: not() };
+		}
+		return l;
+	}
+	function not(): Expr {
+		if (isOp('!')) {
+			p++;
+			return { k: 'not', e: not() };
+		}
+		return cmp();
+	}
+	function cmp(): Expr {
+		const l = primary();
+		const t = peek();
+		const op =
+			t?.t === 'op' && (CMP_OPS as string[]).includes(t.v)
+				? (t.v as CmpOp)
+				: t?.t === 'id' && t.v === 'contains'
+					? 'contains'
+					: null;
+		if (!op) return l;
+		p++;
+		return { k: 'cmp', op, l, r: primary() };
+	}
+	function primary(): Expr {
+		const t = peek();
+		if (!t) throw new ExprError('式が途中で終わっています');
+		p++;
+		if (t.t === 'num' || t.t === 'str') return { k: 'lit', value: t.v };
+		if (t.t === 'op' && t.v === '(') {
+			const e = or();
+			if (!isOp(')')) throw new ExprError(`「)」が必要ですが ${show(peek())} があります`);
+			p++;
+			return e;
+		}
+		if (t.t === 'op' && t.v === '::') return { k: 'param', graph: null, name: ident() };
+		if (t.t === 'id') {
+			if (t.v === 'true') return { k: 'lit', value: true };
+			if (t.v === 'false') return { k: 'lit', value: false };
+			if (WORD_HINTS[t.v]) {
+				throw new ExprError(`「${t.v}」は使えません。「${WORD_HINTS[t.v]}」と書いてください`);
+			}
+			if (isOp('::')) {
+				p++;
+				return { k: 'param', graph: t.v, name: ident() };
+			}
+			return { k: 'ref', name: t.v };
+		}
+		throw new ExprError(`${show(t)} の位置に値がありません`);
+	}
+	function ident(): string {
+		const t = peek();
+		if (t?.t !== 'id') throw new ExprError(`「::」の後にパラメーター名が必要です`);
+		p++;
+		return t.v;
+	}
+
+	const e = or();
+	if (p < toks.length) {
+		const t = toks[p];
+		if (t.t === 'id' && WORD_HINTS[t.v]) {
+			throw new ExprError(`「${t.v}」は使えません。「${WORD_HINTS[t.v]}」と書いてください`);
+		}
+		throw new ExprError(`${show(t)} が余分です`);
+	}
+	return e;
+}
+
+export function collectRefs(e: Expr, out: Ref[] = []): Ref[] {
+	switch (e.k) {
+		case 'ref':
+			out.push({ kind: 'bare', name: e.name });
+			break;
+		case 'param':
+			out.push({ kind: 'param', graph: e.graph, name: e.name });
+			break;
+		case 'not':
+			collectRefs(e.e, out);
+			break;
+		case 'logic':
+		case 'cmp':
+			collectRefs(e.l, out);
+			collectRefs(e.r, out);
+			break;
+	}
+	return out;
+}
+
+export interface Scope {
+	/** 今回の経路で通った設問の回答 */
+	answers: Record<string, Value>;
+	params: Record<string, Value>;
+	/** スキーマ内の全ノードid。接頭辞なしの名前がノードかパラメーターかの判定に使う */
+	nodeIds: ReadonlySet<string>;
+}
+
+function valueOf(e: Expr, s: Scope): Value {
+	switch (e.k) {
+		case 'lit':
+			return e.value;
+		case 'ref':
+			return (s.nodeIds.has(e.name) ? s.answers[e.name] : s.params[e.name]) ?? null;
+		case 'param':
+			return s.params[e.name] ?? null;
+		default:
+			return evaluate(e, s);
+	}
+}
+
+function compare(op: CmpOp, l: Value, r: Value): boolean {
+	// 未回答(null)を含む比較は、!= も含めてすべて偽
+	if (l === null || r === null) return false;
+	if (op === 'contains') {
+		if (Array.isArray(l)) return !Array.isArray(r) && l.includes(r);
+		return typeof l === 'string' && typeof r === 'string' && l.includes(r);
+	}
+	if (Array.isArray(l) || Array.isArray(r)) return false;
+	if (op === '==') return l === r;
+	if (op === '!=') return l !== r;
+	const comparable =
+		(typeof l === 'number' && typeof r === 'number') ||
+		(typeof l === 'string' && typeof r === 'string');
+	if (!comparable) return false;
+	if (op === '>') return l > r;
+	if (op === '>=') return l >= r;
+	if (op === '<') return l < r;
+	return l <= r;
+}
+
+/** 条件式を評価する。真になるのは結果が true のときだけ(文字列や数値は真にならない)。 */
+export function evaluate(e: Expr, s: Scope): boolean {
+	switch (e.k) {
+		case 'not':
+			return !evaluate(e.e, s);
+		case 'logic':
+			return e.op === '&&'
+				? evaluate(e.l, s) && evaluate(e.r, s)
+				: evaluate(e.l, s) || evaluate(e.r, s);
+		case 'cmp':
+			return compare(e.op, valueOf(e.l, s), valueOf(e.r, s));
+		default:
+			return valueOf(e, s) === true;
+	}
+}

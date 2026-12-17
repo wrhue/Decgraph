@@ -1,0 +1,332 @@
+import { isScalar, parseDocument } from 'yaml';
+import { collectRefs, ExprError, parseExpr } from './expr';
+import type {
+	AnswerType,
+	EdgeDef,
+	NodeDef,
+	Option,
+	ParamDef,
+	ParamType,
+	Problem,
+	Scalar,
+	Schema
+} from './types';
+
+export const UID_RE = /^[a-z][a-z0-9_]*$/;
+export const VERSION_RE = /^[A-Za-z0-9.]+$/;
+const RESERVED = new Set(['true', 'false', 'else', 'contains', 'and', 'or', 'not']);
+const ANSWER_TYPES: AnswerType[] = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
+const PARAM_TYPES: ParamType[] = ['text', 'number', 'boolean'];
+const UID_HINT = '英小文字で始まる snake_case(a-z, 0-9, _)';
+
+export interface ParseResult {
+	/** YAMLとして読めなかったときだけ null。エラーがあっても読めた範囲で返す */
+	schema: Schema | null;
+	problems: Problem[];
+}
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isScalarValue = (v: unknown): v is Scalar =>
+	typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
+
+export function outEdges(schema: Schema, id: string): EdgeDef[] {
+	return schema.edges.filter((e) => e.from === id);
+}
+
+/** id の上流(祖先)にあるノードid。id 自身は含まない */
+export function ancestors(schema: Schema, id: string): Set<string> {
+	const seen = new Set<string>();
+	const queue = [id];
+	while (queue.length) {
+		const cur = queue.pop()!;
+		for (const e of schema.edges) {
+			if (e.to === cur && !seen.has(e.from)) {
+				seen.add(e.from);
+				queue.push(e.from);
+			}
+		}
+	}
+	seen.delete(id);
+	return seen;
+}
+
+function reachable(schema: Schema, from: string, skip?: string): Set<string> {
+	const seen = new Set<string>([from]);
+	const queue = [from];
+	while (queue.length) {
+		const cur = queue.pop()!;
+		for (const e of schema.edges) {
+			if (e.from === cur && e.to !== skip && !seen.has(e.to)) {
+				seen.add(e.to);
+				queue.push(e.to);
+			}
+		}
+	}
+	return seen;
+}
+
+/** 閉路に含まれる(=トポロジカル順に並べられない)ノードid */
+function nodesInCycle(schema: Schema): string[] {
+	const indeg = new Map(schema.nodes.map((n) => [n.id, 0]));
+	for (const e of schema.edges) indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1);
+	const queue = [...indeg].filter(([, d]) => d === 0).map(([id]) => id);
+	while (queue.length) {
+		const cur = queue.pop()!;
+		indeg.delete(cur);
+		for (const e of schema.edges) {
+			if (e.from !== cur || !indeg.has(e.to)) continue;
+			const d = indeg.get(e.to)! - 1;
+			indeg.set(e.to, d);
+			if (d === 0) queue.push(e.to);
+		}
+	}
+	return [...indeg.keys()];
+}
+
+export function parseSchema(text: string): ParseResult {
+	const problems: Problem[] = [];
+	const err = (message: string, at: Partial<Problem> = {}) =>
+		void problems.push({ level: 'error', message, ...at });
+	const warn = (message: string, at: Partial<Problem> = {}) =>
+		void problems.push({ level: 'warning', message, ...at });
+
+	const doc = parseDocument(text);
+	if (doc.errors.length) {
+		for (const e of doc.errors) err(`YAML構文エラー: ${e.message.split('\n')[0]}`);
+		return { schema: null, problems };
+	}
+	const raw: unknown = doc.toJS();
+	if (!isRec(raw)) {
+		err('スキーマが空か、マッピング(key: value)になっていません');
+		return { schema: null, problems };
+	}
+
+	const id = typeof raw.id === 'string' ? raw.id : '';
+	if (!UID_RE.test(id)) err(`id(グラフ名)は${UID_HINT}で指定してください`);
+
+	// `version: 1.20` はYAMLでは数値 1.2 になってしまうので、書かれた通りの文字列を使う
+	const vNode = doc.get('version', true);
+	const version = isScalar(vNode)
+		? typeof vNode.value === 'string'
+			? vNode.value
+			: (vNode.source ?? String(vNode.value ?? ''))
+		: '';
+	if (!VERSION_RE.test(version)) err('version は英数字と「.」だけで指定してください(例: 1.2.0, sn2023.398)');
+
+	if (raw.strict !== undefined && typeof raw.strict !== 'boolean') {
+		err('strict は true か false で指定してください');
+	}
+
+	// --- params
+	const params: ParamDef[] = [];
+	if (raw.params !== undefined && raw.params !== null && !isRec(raw.params)) {
+		err('params は「名前: { type, default }」のマッピングで指定してください');
+	}
+	for (const [name, def] of Object.entries(isRec(raw.params) ? raw.params : {})) {
+		if (!UID_RE.test(name)) {
+			err(`パラメーター名「${name}」が不正です。${UID_HINT}にしてください`);
+			continue;
+		}
+		if (!isRec(def)) {
+			err(`パラメーター「${name}」は { type, default } の形で指定してください`);
+			continue;
+		}
+		let type = def.type as ParamType;
+		if (!PARAM_TYPES.includes(type)) {
+			err(`パラメーター「${name}」の type は ${PARAM_TYPES.join(' / ')} のいずれかです`);
+			type = 'text';
+		}
+		let dflt: Scalar | null = null;
+		if (def.default !== undefined && def.default !== null) {
+			const want = type === 'text' ? 'string' : type;
+			if (typeof def.default === want) dflt = def.default as Scalar;
+			else err(`パラメーター「${name}」の default が type(${type})と合っていません`);
+		}
+		params.push({
+			name,
+			type,
+			default: dflt,
+			label: typeof def.label === 'string' ? def.label : undefined
+		});
+	}
+
+	// --- nodes
+	const nodes: NodeDef[] = [];
+	const byId = new Map<string, NodeDef>();
+	if (!Array.isArray(raw.nodes)) err('nodes は配列で指定してください');
+	(Array.isArray(raw.nodes) ? raw.nodes : []).forEach((n: unknown, i: number) => {
+		if (!isRec(n)) return err(`nodes[${i}] がマッピングになっていません`);
+		const nid = typeof n.id === 'string' ? n.id : '';
+		if (!UID_RE.test(nid)) {
+			return err(`nodes[${i}] の id「${String(n.id ?? '')}」が不正です。${UID_HINT}にしてください`);
+		}
+		if (RESERVED.has(nid)) return err(`「${nid}」は予約語なので id に使えません`);
+		if (byId.has(nid)) return err(`id「${nid}」が重複しています`, { node: nid });
+		const type = n.type;
+		if (type !== 'start' && type !== 'question' && type !== 'match') {
+			return err(`「${nid}」の type は start / question / match のいずれかです`);
+		}
+		const node: NodeDef = {
+			id: nid,
+			type,
+			label: typeof n.label === 'string' ? n.label : undefined,
+			required: n.required !== false
+		};
+		if (n.pos !== undefined) {
+			const p = n.pos;
+			if (Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v))) {
+				node.pos = [p[0], p[1]];
+			} else {
+				err(`「${nid}」の pos は [x, y] の数値2つで指定してください`, { node: nid });
+			}
+		}
+		if (type === 'question') {
+			node.answer = n.answer as AnswerType;
+			if (!ANSWER_TYPES.includes(node.answer)) {
+				err(`「${nid}」の answer は ${ANSWER_TYPES.join(' / ')} のいずれかです`, { node: nid });
+				node.answer = 'text';
+			}
+			if (node.answer === 'select' || node.answer === 'multi_select') {
+				const options: Option[] = [];
+				for (const o of Array.isArray(n.options) ? n.options : []) {
+					if (typeof o === 'string' || typeof o === 'number') {
+						options.push({ value: o, label: String(o) });
+					} else if (isRec(o) && (typeof o.value === 'string' || typeof o.value === 'number')) {
+						options.push({ value: o.value, label: String(o.label ?? o.value) });
+					} else {
+						err(`「${nid}」の options に不正な要素があります`, { node: nid });
+					}
+				}
+				if (!options.length) err(`「${nid}」には options が1つ以上必要です`, { node: nid });
+				node.options = options;
+			}
+		}
+		nodes.push(node);
+		byId.set(nid, node);
+	});
+
+	// --- edges
+	const edges: EdgeDef[] = [];
+	if (raw.edges !== undefined && raw.edges !== null && !Array.isArray(raw.edges)) {
+		err('edges は配列で指定してください');
+	}
+	(Array.isArray(raw.edges) ? raw.edges : []).forEach((e: unknown, i: number) => {
+		const at = { edge: i };
+		if (!isRec(e)) return err(`edges[${i}] がマッピングになっていません`, at);
+		const from = String(e.from ?? '');
+		const to = String(e.to ?? '');
+		if (!byId.has(from)) return err(`edges[${i}]: from「${from}」というノードはありません`, at);
+		if (!byId.has(to)) return err(`edges[${i}]: to「${to}」というノードはありません`, at);
+		const when = isScalarValue(e.when) ? String(e.when).trim() : undefined;
+		const edge: EdgeDef = { index: i, from, to, when, isElse: when === 'else' };
+		const name = `${from} → ${to}`;
+		if (byId.get(to)!.type === 'start') err(`${name}: start ノードには線を入れられません`, at);
+		if (byId.get(from)!.type === 'match') {
+			if (when === undefined || when === '') {
+				err(`${name}: match から出る線には when が必要です(それ以外すべてなら when: else)`, at);
+			} else if (!edge.isElse) {
+				try {
+					edge.expr = parseExpr(when);
+				} catch (ex) {
+					if (!(ex instanceof ExprError)) throw ex;
+					err(`${name}: 条件式「${when}」が読めません。${ex.message}`, at);
+				}
+			}
+		} else if (when !== undefined) {
+			err(`${name}: when を書けるのは match から出る線だけです`, at);
+		}
+		edges.push(edge);
+	});
+
+	const schema: Schema = {
+		id,
+		version,
+		title: typeof raw.title === 'string' ? raw.title : undefined,
+		strict: raw.strict === true,
+		params,
+		nodes,
+		edges
+	};
+	validateGraph(schema, err, warn);
+	return { schema, problems };
+}
+
+type Report = (message: string, at?: Partial<Problem>) => void;
+
+function validateGraph(schema: Schema, err: Report, warn: Report) {
+	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
+	const paramNames = new Set(schema.params.map((p) => p.name));
+
+	const starts = schema.nodes.filter((n) => n.type === 'start');
+	if (starts.length === 0) err('start ノードが1つ必要です');
+	for (const s of starts.slice(1)) err('start ノードは1つだけにしてください', { node: s.id });
+
+	for (const n of schema.nodes) {
+		const outs = outEdges(schema, n.id);
+		if (n.type !== 'match' && outs.length > 1) {
+			err(`「${n.id}」から線が${outs.length}本出ています。分岐できるのは match だけです`, { node: n.id });
+		}
+		if (n.type === 'match') {
+			if (outs.length === 0) warn(`match「${n.id}」から線が出ていません`, { node: n.id });
+			const elseAt = outs.findIndex((e) => e.isElse);
+			if (elseAt >= 0 && elseAt < outs.length - 1) {
+				warn(`match「${n.id}」: else より後の枝には進みません`, { node: n.id });
+			}
+		}
+		if (paramNames.has(n.id)) {
+			warn(`「${n.id}」はパラメーター名と同じです。式中の ${n.id} はノードを、::${n.id} はパラメーターを指します`, {
+				node: n.id
+			});
+		}
+	}
+
+	const cyclic = nodesInCycle(schema);
+	if (cyclic.length) {
+		err(`閉路があります(${cyclic.join(', ')})。線は上流から下流への一方向だけにしてください`);
+		return;
+	}
+	if (starts.length !== 1) return;
+	const start = starts[0].id;
+
+	const fromStart = reachable(schema, start);
+	for (const n of schema.nodes) {
+		if (!fromStart.has(n.id)) warn(`「${n.id}」は start からたどり着けません`, { node: n.id });
+	}
+
+	// --- 条件式の参照チェック
+	for (const edge of schema.edges) {
+		if (!edge.expr) continue;
+		const at = { edge: edge.index, node: edge.from };
+		const where = `${edge.from} → ${edge.to}`;
+		const upstream = ancestors(schema, edge.from);
+		for (const ref of collectRefs(edge.expr)) {
+			if (ref.kind === 'param') {
+				if (ref.graph !== null && ref.graph !== schema.id) {
+					err(`${where}: 「${ref.graph}::${ref.name}」のグラフ名がこのスキーマの id(${schema.id})と違います`, at);
+				} else if (!paramNames.has(ref.name)) {
+					err(`${where}: パラメーター「${ref.name}」は定義されていません`, at);
+				}
+				continue;
+			}
+			const node = byId.get(ref.name);
+			if (!node) {
+				if (paramNames.has(ref.name)) {
+					warn(`${where}: パラメーターは「::${ref.name}」と書いてください(「${ref.name}」だけでも動きます)`, at);
+				} else {
+					err(`${where}: 「${ref.name}」というノードもパラメーターもありません`, at);
+				}
+				continue;
+			}
+			if (node.type !== 'question') {
+				err(`${where}: 「${ref.name}」は設問ではないので値を参照できません`, at);
+			} else if (!upstream.has(ref.name)) {
+				err(`${where}: 「${ref.name}」は「${edge.from}」の上流にありません`, at);
+			} else if (schema.strict && reachable(schema, start, ref.name).has(edge.from)) {
+				err(`${where}: 「${ref.name}」を通らずに「${edge.from}」へ来る経路があります(strict モード)`, at);
+			}
+		}
+	}
+}
+
+export const hasErrors = (problems: Problem[]) => problems.some((p) => p.level === 'error');

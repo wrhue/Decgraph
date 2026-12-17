@@ -1,0 +1,70 @@
+# Decgraph サンプルスキーマ
+id: sample
+version: 1.2.0
+title: サンプルアンケート
+strict: false
+
+params:
+  region:
+    type: text
+    default: JP
+    label: 地域
+
+nodes:
+  - id: start
+    type: start
+  - id: age
+    type: question
+    label: 年齢を教えてください
+    answer: number
+  - id: age_gate
+    type: match
+  - id: guardian
+    type: question
+    label: 保護者のお名前は?
+    answer: text
+  - id: hobbies
+    type: question
+    label: 趣味を選んでください(複数可)
+    answer: multi_select
+    options: [music, sports, reading, games]
+    required: false
+  - id: hobby_gate
+    type: match
+  - id: instrument
+    type: question
+    label: 楽器を演奏しますか?
+    answer: boolean
+  - id: plan
+    type: question
+    label: 希望するプランは?
+    answer: select
+    options:
+      - { value: free, label: 無料プラン }
+      - { value: pro, label: Proプラン }
+  - id: plan_gate
+    type: match
+  - id: start_date
+    type: question
+    label: 利用開始日は?
+    answer: date
+  - id: comment
+    type: question
+    label: ご意見があればどうぞ
+    answer: text
+    required: false
+
+edges:
+  - { from: start, to: age }
+  - { from: age, to: age_gate }
+  - { from: age_gate, to: hobbies, when: 'age > 3' }
+  - { from: age_gate, to: guardian, when: else }
+  - { from: guardian, to: plan }
+  - { from: hobbies, to: hobby_gate }
+  - { from: hobby_gate, to: instrument, when: 'hobbies contains "music"' }
+  - { from: hobby_gate, to: plan, when: else }
+  - { from: instrument, to: plan }
+  - { from: plan, to: plan_gate }
+  - { from: plan_gate, to: start_date, when: 'plan == "pro" && ::region == "JP"' }
+  - { from: plan_gate, to: comment, when: else }
+  - { from: start_date, to: comment }

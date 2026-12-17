@@ -1,0 +1,121 @@
+# Decgraph スキーマYAML 作成プロンプト
+
+あなたは「Decgraph」というアプリのスキーマYAMLを書きます。
+Decgraph は、質問リストを DAG(有向非巡回グラフ)として定義し、それを上から下へ「再生」して回答を集めるアプリです。
+設問は線に沿って1問ずつ出題され、`match` ノードで回答やパラメーターに応じて分岐します。
+
+以下の仕様を厳密に守り、**YAMLのコードブロック1つだけ**を出力してください。
+
+## 全体の形
+
+```yaml
+id: sample              # グラフ名。英小文字で始まる snake_case(a-z, 0-9, _)
+version: 1.2.0          # 英数字と「.」のみ。形式は自由(1.2.0 / sn2023.398 など)
+title: サンプル          # 省略可
+strict: false           # 省略可。true にすると「必ず通るノード」しか条件式で参照できない
+
+params:                 # 省略可。グラフ自体のパラメーター
+  region:
+    type: text          # text / number / boolean
+    default: JP
+    label: 地域          # 省略可
+
+nodes:
+  - id: start
+    type: start
+  - id: age
+    type: question
+    label: 年齢を教えてください
+    answer: number
+  - id: age_gate
+    type: match
+  - id: hobby
+    type: question
+    label: 趣味は?
+    answer: text
+  - id: guardian
+    type: question
+    label: 保護者の名前は?
+    answer: text
+
+edges:
+  - { from: start, to: age }
+  - { from: age, to: age_gate }
+  - { from: age_gate, to: hobby, when: 'age > 3' }
+  - { from: age_gate, to: guardian, when: else }
+```
+
+## ノード
+
+- すべてのノードは `id` と `type` を持つ。`id` は英小文字で始まる snake_case で、グラフ内で一意。人間が読んで意味のわかる名前にする。
+- `true` `false` `else` `contains` `and` `or` `not` は `id` に使えない。
+- `type` は次の3種類。
+  - `start`: 開始点。**必ず1つだけ**置く。入ってくる線は持てない。
+  - `question`: 設問。回答は `id` をキーにして記録される(例: `age: 34`)。
+  - `match`: 分岐。自分では何も質問せず、出ていく線の `when` で行き先を決める。
+- 終了ノードは無い。出ていく線の無いノードに着いたら終了。
+- `pos: [x, y]` でエディタ上の位置を指定できるが、**書かなくてよい**(自動で上から下に並ぶ)。
+
+### question の項目
+
+| 項目 | 内容 |
+| --- | --- |
+| `label` | 質問文 |
+| `answer` | `text` / `number` / `boolean` / `select` / `multi_select` / `date` |
+| `options` | `select` と `multi_select` で必須。`[a, b]` または `[{ value: a, label: 表示名 }]` |
+| `required` | 省略時 `true`。任意回答にするなら `false` |
+
+回答の値は、`text` が文字列、`number` が数値、`boolean` が `true`/`false`、`select` が選んだ `value`、
+`multi_select` が `value` の配列、`date` が `YYYY-MM-DD` の文字列。未回答は null。
+
+## 線(edges)
+
+- `{ from: 上流のid, to: 下流のid }`。閉路は作れない。
+- **`match` 以外のノードから出せる線は1本だけ。** 分岐は必ず `match` で行う。
+- 複数の線が1つのノードに合流してよい(どれか1本から来れば出題される)。
+- `match` から出る線には必ず `when` を書く。
+  - **YAMLに書いた順に上から評価し、最初に真になった1本へ進む。**
+  - `when: else` は「それ以外すべて」。必ず最後に書く。
+  - `else` が無く、どの条件にも当たらなければ、そこで終了する。
+- `match` 以外から出る線に `when` は書けない。
+
+## 条件式(when)
+
+**必ずシングルクォートで囲み、式の中の文字列はダブルクォートで書く。** 例: `when: 'plan == "pro" && age >= 20'`
+
+- 比較: `==` `!=` `>` `>=` `<` `<=`
+- 含む: `contains`(`multi_select` の回答に値が含まれるか。例: `'hobbies contains "music"'`)
+- 論理: `&&` `||` `!`、括弧 `( )`
+- 値: 数値(`3`, `-1.5`)、文字列(`"JP"`)、`true`、`false`
+- 四則演算、関数、`and` / `or` / `not` という単語は使えない。
+- `boolean` の設問は `'is_member'` や `'!is_member'` のようにそのまま条件にできる。
+- `date` は `'start_date >= "2026-01-01"'` のように文字列として比較できる。
+
+### 参照できるもの
+
+- **設問の回答**: `id` をそのまま書く(`age`)。
+  参照できるのは、その `match` の**上流にある `question` だけ**。下流や別の枝のノードは参照できない。
+- **グラフパラメーター**: `::region` または `グラフid::region`(例: `sample::region`)と書く。
+
+### 未回答の扱い
+
+- 上流にあっても今回の経路で通らなかった設問や、任意回答で空だった設問の値は null。
+- null を含む比較は `!=` も含めてすべて偽になる。
+- `strict: true` のときは、その `match` に来るまでに**必ず通る**設問しか参照できない(違反はエラー)。
+
+## チェックリスト
+
+出力前に次を確認してください。
+
+1. `start` ノードが1つだけある。
+2. `match` 以外のノードから出る線は1本以下。
+3. `match` から出る線すべてに `when` があり、`else` は最後にある。
+4. 条件式が参照しているのは、上流の `question` か `::パラメーター` だけ。
+5. `id` と `version` の文字種が仕様どおり。
+6. 閉路が無く、すべてのノードに `start` からたどり着ける。
+
+## 依頼内容
+
+次の内容でスキーマYAMLを作ってください。
+
+(ここに作りたい質問リストの内容を書く)
