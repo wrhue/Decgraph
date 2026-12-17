@@ -4,6 +4,7 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
 	import MessageCircleQuestion from '@lucide/svelte/icons/message-circle-question-mark';
+	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Play from '@lucide/svelte/icons/play';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -26,7 +27,8 @@
 		onjump,
 		onrestart,
 		onsave,
-		oncopy
+		oncopy,
+		oncollapse
 	}: {
 		schema: Schema | null;
 		problems: Problem[];
@@ -43,6 +45,8 @@
 		onrestart: () => void;
 		onsave: (yaml: string) => void;
 		oncopy: (yaml: string) => void;
+		/** 回答ペーンを畳む。渡されたときだけボタンを出す */
+		oncollapse?: () => void;
 	} = $props();
 
 	const errors = $derived(problems.filter((p) => p.level === 'error'));
@@ -81,6 +85,11 @@
 		<h2 class="panel-title">回答</h2>
 		{#if result}
 			<button class="btn ghost restart" onclick={onrestart}><RotateCcw size={14} />最初から</button>
+		{/if}
+		{#if oncollapse}
+			<button class="btn ghost icon collapse" onclick={oncollapse} title="回答ペーンを畳む" aria-label="回答ペーンを畳む">
+				<PanelRightClose size={15} />
+			</button>
 		{/if}
 	</div>
 
@@ -226,6 +235,15 @@
 	.restart {
 		margin-left: auto;
 		height: 28px;
+	}
+	.collapse {
+		width: 28px;
+		height: 28px;
+		color: var(--muted);
+	}
+	/* 「最初から」が無いときは、畳むボタンを右端に寄せる */
+	.panel-title + .collapse {
+		margin-left: auto;
 	}
 	.scroll {
 		flex: 1;

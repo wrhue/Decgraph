@@ -4,6 +4,7 @@
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import Save from '@lucide/svelte/icons/save';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -73,6 +74,50 @@
 	let sourceH = $state(0);
 	let playerW = $state(0);
 	const insets = $derived({ top: headH, right: playerW, bottom: sourceH, left: SIDE_W });
+
+	// --- 回答ペーンの幅と開閉(次に開いたときも同じにする)
+	const PLAYER_MIN = 320;
+	const PLAYER_STORE = 'decgraph.player';
+	const savedPlayer = (() => {
+		try {
+			const v = JSON.parse(localStorage.getItem(PLAYER_STORE) ?? 'null');
+			return v && typeof v.width === 'number' ? (v as { width: number; open: boolean }) : null;
+		} catch {
+			return null;
+		}
+	})();
+	let playerWidth = $state(savedPlayer?.width ?? 440);
+	let playerOpen = $state(savedPlayer?.open ?? true);
+	$effect(() => {
+		localStorage.setItem(PLAYER_STORE, JSON.stringify({ width: playerWidth, open: playerOpen }));
+	});
+	/** 図の列が狭くなりすぎないよう、ペーンの最大幅は画面幅から決める */
+	const playerMax = () => Math.max(PLAYER_MIN, window.innerWidth - SIDE_W - 240);
+	let resizing = $state(false);
+	/** 回答ペーンの左端をドラッグして幅を変える */
+	function startResize(e: PointerEvent) {
+		e.preventDefault();
+		const startX = e.clientX;
+		const startW = playerWidth;
+		resizing = true;
+		const move = (ev: PointerEvent) => {
+			playerWidth = Math.round(Math.min(playerMax(), Math.max(PLAYER_MIN, startW + startX - ev.clientX)));
+		};
+		const up = () => {
+			resizing = false;
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	}
+	/** キーボードでも幅を変えられるように(← で広げ、→ で狭める) */
+	function resizeKey(e: KeyboardEvent) {
+		const d = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0;
+		if (!d) return;
+		e.preventDefault();
+		playerWidth = Math.min(playerMax(), Math.max(PLAYER_MIN, playerWidth + d));
+	}
 
 	// --- 変数・パラメーターの注目(使っているノードを図で光らせる)
 	let spotlight = $state.raw<NamedRef | null>(null);
@@ -234,7 +279,7 @@
 		</button>
 	</header>
 
-	<main>
+	<main style:--player-w={playerOpen ? `${playerWidth}px` : '44px'} class:resizing>
 		<!-- フロー図は main 全体に敷き、各ペーンはすりガラスで上に重ねる -->
 		<div class="canvas">
 			{#if schema}
@@ -334,7 +379,29 @@
 			</div>
 		</section>
 
-		<section class="player glass" bind:clientWidth={playerW}>
+		<section class="player glass" class:closed={!playerOpen} bind:clientWidth={playerW}>
+			{#if playerOpen}
+				<!-- 幅を変えられる区切り線(role=separator)はフォーカスとキー操作を受け付けてよい -->
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+				<div
+					class="resizer"
+					role="separator"
+					aria-orientation="vertical"
+					aria-label="回答ペーンの幅"
+					aria-valuenow={playerWidth}
+					tabindex="0"
+					title="ドラッグで幅を変更(ダブルクリックで元の幅)"
+					onpointerdown={startResize}
+					onkeydown={resizeKey}
+					ondblclick={() => (playerWidth = 440)}
+				></div>
+			{:else}
+				<button class="reopen" onclick={() => (playerOpen = true)} title="回答ペーンを開く" aria-label="回答ペーンを開く">
+					<PanelRightOpen size={16} />
+					<span>回答</span>
+				</button>
+			{/if}
+			<div class="player-body" hidden={!playerOpen}>
 			<PlayPane
 				{schema}
 				{problems}
@@ -355,7 +422,9 @@
 				onrestart={restart}
 				onsave={saveAnswers}
 				oncopy={(yaml) => copy(yaml, '回答YAML')}
+				oncollapse={() => (playerOpen = false)}
 			/>
+			</div>
 		</section>
 	</main>
 
@@ -496,7 +565,7 @@
 	main {
 		position: relative;
 		display: grid;
-		grid-template-columns: 288px minmax(0, 1fr) minmax(360px, 30%);
+		grid-template-columns: 288px minmax(0, 1fr) var(--player-w);
 		min-height: 0;
 	}
 	/* フロー図は main 全体の一番下の層。ペーンの下にも続いて見える */
@@ -633,6 +702,73 @@
 		z-index: 1;
 		min-height: 0;
 		border-left: 1px solid var(--glass-line);
+	}
+	.player-body {
+		height: 100%;
+		min-height: 0;
+	}
+	.player-body[hidden] {
+		display: none;
+	}
+	/* 左端のつまみ。見た目は細い線、つかめる幅は広め */
+	.resizer {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: -4px;
+		z-index: 2;
+		width: 8px;
+		cursor: col-resize;
+	}
+	.resizer::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 3px;
+		width: 2px;
+		background: transparent;
+		transition: background 0.15s;
+	}
+	.resizer:hover::after,
+	.resizer:focus-visible::after,
+	main.resizing .resizer::after {
+		background: var(--accent);
+	}
+	.resizer:focus-visible {
+		outline: none;
+	}
+	/* ドラッグ中は文字が選択されたり、図が反応したりしないように */
+	main.resizing {
+		cursor: col-resize;
+		user-select: none;
+	}
+	main.resizing :global(.canvas) {
+		pointer-events: none;
+	}
+	/* 畳んだときは縦長の細い帯 */
+	.reopen {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: 100%;
+		padding: 12px 0;
+		border: none;
+		background: none;
+		color: var(--text-2);
+		font-size: 12.5px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.reopen span {
+		writing-mode: vertical-rl;
+		letter-spacing: 0.2em;
+	}
+	.reopen:hover {
+		background: var(--accent-softer);
+		color: var(--accent);
 	}
 
 	/* ---------------- ステータスバー */
