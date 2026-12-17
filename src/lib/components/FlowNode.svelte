@@ -37,6 +37,7 @@
 	const node = $derived(data.node);
 	const kind = $derived(nodeKind(node));
 	const isMatch = $derived(node.type === 'match');
+	const isSimple = $derived(node.type === 'match' || node.type === 'merge');
 	// 分岐が無い match にも、線の行き先が無いことがわかるよう空のソケットを1つ出す
 	const sockets = $derived(
 		data.branches.length ? data.branches : [{ name: '', when: '', taken: false }]
@@ -58,7 +59,7 @@
 	class:spot-write={data.spot === 'write'}
 	class:spot-read={data.spot === 'read'}
 	class:dim={data.spot === 'dim'}
-	title={node.type === 'question' ? undefined : node.id}
+	title={node.type === 'question' ? undefined : node.label ? `${node.id} — ${node.label}` : node.id}
 	style:width="{data.width}px"
 	style:height="{data.height}px"
 >
@@ -92,6 +93,10 @@
 
 	<div class="body">
 		<span class="icon"><kind.icon size={isMatch ? 15 : 14} strokeWidth={2} /></span>
+		{#if isSimple}
+			<!-- 分岐・合流は形とソケットで意味がわかるので、種類名だけ。label と uid はマウスを乗せると見える -->
+			<span class="simple-kind">{kind.label}</span>
+		{:else}
 		<div class="text">
 			<div class="head">
 				<!-- 条件式から参照するのは設問だけなので、uid は設問にだけ出す(他はマウスを乗せると見える) -->
@@ -107,10 +112,9 @@
 				<code class="cond" title={node.when}>{node.when ?? '(条件なし)'}</code>
 			{:else if node.label}
 				<div class="label" title={node.label}>{node.label}</div>
-			{:else if isMatch}
-				<div class="label">{data.branches.length ? `${data.branches.length} 方向に分岐` : '分岐先がありません'}</div>
 			{/if}
 		</div>
+		{/if}
 	</div>
 
 	{#if isMatch}
@@ -282,19 +286,21 @@
 		background: var(--merge);
 		color: #fff;
 	}
-	.node.merge .text {
-		flex: none;
-		max-width: 100%;
+	.simple-kind {
+		font-size: 15px;
+		font-weight: 700;
+		letter-spacing: 0.04em;
+		white-space: nowrap;
 	}
-	.node.merge .head {
-		gap: 6px;
-	}
-	.node.merge .kind {
+	.node.merge .simple-kind {
 		color: var(--merge);
-		font-weight: 600;
 	}
-	.node.merge .label {
-		font-size: 11px;
+	.node.match .simple-kind {
+		color: var(--match);
+	}
+	.node.match .body {
+		justify-content: center;
+		width: auto;
 	}
 	.merge-bar {
 		position: absolute;
