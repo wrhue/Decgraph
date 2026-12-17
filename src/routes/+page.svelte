@@ -5,7 +5,11 @@
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import Copy from '@lucide/svelte/icons/copy';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import PanelBottomClose from '@lucide/svelte/icons/panel-bottom-close';
+	import PanelBottomOpen from '@lucide/svelte/icons/panel-bottom-open';
+	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
+	import Resizer from '#lib/components/Resizer.svelte';
 	import Save from '@lucide/svelte/icons/save';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -48,7 +52,6 @@
 	const problems = $derived(parsed.problems);
 	const errorCount = $derived(problems.filter((p) => p.level === 'error').length);
 	const warnCount = $derived(problems.length - errorCount);
-	let showYaml = $state(true);
 	let showProblems = $state(false);
 
 	// --- 図とYAMLの行き来
@@ -60,7 +63,7 @@
 	function revealNode(id: string) {
 		const at = locateNode(yamlText, id);
 		if (!at) return;
-		showYaml = true;
+		layout.yamlOpen = true;
 		reveal = { ...at, seq: ++seq };
 	}
 	/** 一覧から選んだノードを、図でも選んで画面に収め、YAMLでも表示する */
@@ -71,55 +74,36 @@
 	}
 
 	// --- 図の上に重なるペーンの大きさ(全体表示や浮きパネルをその内側に収める)
-	const SIDE_W = 288;
 	let headH = $state(0);
 	let sourceH = $state(0);
 	let playerW = $state(0);
-	const insets = $derived({ top: headH, right: playerW, bottom: sourceH, left: SIDE_W });
 
-	// --- 回答ペーンの幅と開閉(次に開いたときも同じにする)
-	const PLAYER_MIN = 320;
-	const PLAYER_STORE = 'decgraph.player';
-	const savedPlayer = (() => {
-		try {
-			const v = JSON.parse(localStorage.getItem(PLAYER_STORE) ?? 'null');
-			return v && typeof v.width === 'number' ? (v as { width: number; open: boolean }) : null;
-		} catch {
-			return null;
-		}
-	})();
-	let playerWidth = $state(savedPlayer?.width ?? 440);
-	let playerOpen = $state(savedPlayer?.open ?? true);
+	// --- ペーンの大きさと開閉(次に開いたときも同じにする)
+	const STRIP = 44;
+	const LAYOUT_STORE = 'decgraph.layout';
+	const DEFAULT_LAYOUT = { side: 288, sideOpen: true, player: 440, playerOpen: true, yaml: 340, yamlOpen: true };
+	const layout = $state({ ...DEFAULT_LAYOUT });
+	try {
+		const v = JSON.parse(localStorage.getItem(LAYOUT_STORE) ?? 'null');
+		if (v && typeof v === 'object')
+			for (const k of Object.keys(DEFAULT_LAYOUT) as (keyof typeof DEFAULT_LAYOUT)[])
+				if (typeof v[k] === typeof DEFAULT_LAYOUT[k]) (layout as Record<string, unknown>)[k] = v[k];
+	} catch {
+		// 壊れた値は無視して既定の配置にする
+	}
 	$effect(() => {
-		localStorage.setItem(PLAYER_STORE, JSON.stringify({ width: playerWidth, open: playerOpen }));
+		localStorage.setItem(LAYOUT_STORE, JSON.stringify(layout));
 	});
-	/** 図の列が狭くなりすぎないよう、ペーンの最大幅は画面幅から決める */
-	const playerMax = () => Math.max(PLAYER_MIN, window.innerWidth - SIDE_W - 240);
-	let resizing = $state(false);
-	/** 回答ペーンの左端をドラッグして幅を変える */
-	function startResize(e: PointerEvent) {
-		e.preventDefault();
-		const startX = e.clientX;
-		const startW = playerWidth;
-		resizing = true;
-		const move = (ev: PointerEvent) => {
-			playerWidth = Math.round(Math.min(playerMax(), Math.max(PLAYER_MIN, startW + startX - ev.clientX)));
-		};
-		const up = () => {
-			resizing = false;
-			window.removeEventListener('pointermove', move);
-			window.removeEventListener('pointerup', up);
-		};
-		window.addEventListener('pointermove', move);
-		window.addEventListener('pointerup', up);
-	}
-	/** キーボードでも幅を変えられるように(← で広げ、→ で狭める) */
-	function resizeKey(e: KeyboardEvent) {
-		const d = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0;
-		if (!d) return;
-		e.preventDefault();
-		playerWidth = Math.min(playerMax(), Math.max(PLAYER_MIN, playerWidth + d));
-	}
+	const sideW = $derived(layout.sideOpen ? layout.side : STRIP);
+	const playerColW = $derived(layout.playerOpen ? layout.player : STRIP);
+	/** 図の上に重なるペーンの大きさ(全体表示や浮きパネルをその内側に収める) */
+	const insets = $derived({ top: headH, right: playerW, bottom: sourceH, left: sideW });
+	/** 図の列が 240px より狭くならないよう、左右のペーンの最大幅を決める */
+	const sideMax = () => Math.max(220, window.innerWidth - playerColW - 240);
+	const playerMax = () => Math.max(320, window.innerWidth - sideW - 240);
+	/** YAML は、上の見出しとの間に図が見える余白を残す */
+	let editorH = $state(0);
+	const yamlMax = () => Math.max(160, editorH - headH - 120);
 
 	// --- 変数・パラメーターの注目(使っているノードを図で光らせる)
 	let spotlight = $state.raw<NamedRef | null>(null);
@@ -315,7 +299,7 @@
 		</div>
 	</header>
 
-	<main style:--player-w={playerOpen ? `${playerWidth}px` : '44px'} class:resizing>
+	<main style:--side-w="{sideW}px" style:--player-w="{playerColW}px">
 		<!-- フロー図は main 全体に敷き、各ペーンはすりガラスで上に重ねる -->
 		<div class="canvas">
 			{#if schema}
@@ -347,8 +331,19 @@
 			{/if}
 		</div>
 
+		<div class="side" class:closed={!layout.sideOpen}>
+			{#if layout.sideOpen}
+				<Resizer edge="right" bind:value={layout.side} min={220} max={sideMax} reset={288} label="グラフパネルの幅" />
+			{:else}
+				<button class="reopen" onclick={() => (layout.sideOpen = true)} title="グラフパネルを開く" aria-label="グラフパネルを開く">
+					<PanelLeftOpen size={16} />
+					<span>グラフ</span>
+				</button>
+			{/if}
+			<div class="side-body" hidden={!layout.sideOpen}>
 		{#if schema}
 			<ParamPanel
+				oncollapse={() => (layout.sideOpen = false)}
 				{schema}
 				onfield={(key, value) => (yamlText = setGraphField(yamlText, key, value))}
 				onrename={(id) => (yamlText = renameGraph(yamlText, id))}
@@ -364,8 +359,10 @@
 				<p class="hint">スキーマを読み込めると、ここでグラフの設定とパラメーターを編集できます。</p>
 			</aside>
 		{/if}
+			</div>
+		</div>
 
-		<section class="editor">
+		<section class="editor" bind:clientHeight={editorH}>
 			<div class="panel graph-panel glass" bind:clientHeight={headH}>
 				<div class="panel-head">
 					<Workflow size={15} strokeWidth={2} />
@@ -377,10 +374,18 @@
 				</div>
 			</div>
 
-			<div class="panel source glass" class:open={showYaml} bind:clientHeight={sourceH}>
+			<div
+				class="panel source glass"
+				class:open={layout.yamlOpen}
+				style:height={layout.yamlOpen ? `${Math.min(layout.yaml, Math.max(160, yamlMax()))}px` : null}
+				bind:clientHeight={sourceH}
+			>
+				{#if layout.yamlOpen}
+					<Resizer edge="top" bind:value={layout.yaml} min={160} max={yamlMax} reset={340} label="スキーマYAMLの高さ" />
+				{/if}
 				<div class="panel-head">
-					<button class="toggle" aria-expanded={showYaml} onclick={() => (showYaml = !showYaml)}>
-						<span class="chev" class:closed={!showYaml}><ChevronDown size={15} /></span>
+					<button class="toggle" aria-expanded={layout.yamlOpen} onclick={() => (layout.yamlOpen = !layout.yamlOpen)}>
+						<span class="chev" class:closed={!layout.yamlOpen}><ChevronDown size={15} /></span>
 						<FileCode size={15} strokeWidth={2} />
 						<h2 class="panel-title">スキーマ(YAML)</h2>
 					</button>
@@ -399,6 +404,14 @@
 								: ''}
 						{/if}
 					</button>
+					<button
+						class="btn ghost icon pane-toggle"
+						onclick={() => (layout.yamlOpen = !layout.yamlOpen)}
+						title={layout.yamlOpen ? 'スキーマYAMLを畳む' : 'スキーマYAMLを開く'}
+						aria-label={layout.yamlOpen ? 'スキーマYAMLを畳む' : 'スキーマYAMLを開く'}
+					>
+						{#if layout.yamlOpen}<PanelBottomClose size={15} />{:else}<PanelBottomOpen size={15} />{/if}
+					</button>
 				</div>
 				{#if problems.length && (showProblems || errorCount > 0)}
 					<ul class="problems">
@@ -409,35 +422,22 @@
 						{/each}
 					</ul>
 				{/if}
-				{#if showYaml}
+				{#if layout.yamlOpen}
 					<div class="code"><YamlEditor bind:value={yamlText} {reveal} /></div>
 				{/if}
 			</div>
 		</section>
 
-		<section class="player glass" class:closed={!playerOpen} bind:clientWidth={playerW}>
-			{#if playerOpen}
-				<!-- 幅を変えられる区切り線(role=separator)はフォーカスとキー操作を受け付けてよい -->
-				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-				<div
-					class="resizer"
-					role="separator"
-					aria-orientation="vertical"
-					aria-label="回答ペーンの幅"
-					aria-valuenow={playerWidth}
-					tabindex="0"
-					title="ドラッグで幅を変更(ダブルクリックで元の幅)"
-					onpointerdown={startResize}
-					onkeydown={resizeKey}
-					ondblclick={() => (playerWidth = 440)}
-				></div>
+		<section class="player glass" class:closed={!layout.playerOpen} bind:clientWidth={playerW}>
+			{#if layout.playerOpen}
+				<Resizer edge="left" bind:value={layout.player} min={320} max={playerMax} reset={440} label="回答ペーンの幅" />
 			{:else}
-				<button class="reopen" onclick={() => (playerOpen = true)} title="回答ペーンを開く" aria-label="回答ペーンを開く">
+				<button class="reopen" onclick={() => (layout.playerOpen = true)} title="回答ペーンを開く" aria-label="回答ペーンを開く">
 					<PanelRightOpen size={16} />
 					<span>回答</span>
 				</button>
 			{/if}
-			<div class="player-body" hidden={!playerOpen}>
+			<div class="player-body" hidden={!layout.playerOpen}>
 			<PlayPane
 				{schema}
 				{problems}
@@ -458,7 +458,7 @@
 				onrestart={restart}
 				onsave={saveAnswers}
 				oncopy={(yaml) => copy(yaml, '回答YAML')}
-				oncollapse={() => (playerOpen = false)}
+				oncollapse={() => (layout.playerOpen = false)}
 			/>
 			</div>
 		</section>
@@ -633,7 +633,7 @@
 	main {
 		position: relative;
 		display: grid;
-		grid-template-columns: 288px minmax(0, 1fr) var(--player-w);
+		grid-template-columns: var(--side-w) minmax(0, 1fr) var(--player-w);
 		min-height: 0;
 	}
 	/* フロー図は main 全体の一番下の層。ペーンの下にも続いて見える */
@@ -641,6 +641,33 @@
 		position: absolute;
 		inset: 0;
 		z-index: 0;
+	}
+	/* 左の列: グラフパネル(畳むと細い帯) */
+	.side {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		min-width: 0;
+	}
+	.side.closed {
+		border-right: 1px solid var(--glass-line);
+		background: var(--glass);
+		-webkit-backdrop-filter: var(--glass-blur);
+		backdrop-filter: var(--glass-blur);
+	}
+	.side-body {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.side-body[hidden] {
+		display: none;
+	}
+	.side-body > :global(*) {
+		flex: 1;
 	}
 	.side-empty {
 		position: relative;
@@ -693,12 +720,15 @@
 
 	/* ---------------- スキーマ */
 	.source {
+		position: relative;
 		flex: none;
-		max-height: 46vh;
 		border-top: 1px solid var(--glass-line);
 	}
-	.source.open {
-		height: 38vh;
+	.pane-toggle {
+		width: 28px;
+		height: 28px;
+		margin-left: 4px;
+		color: var(--muted);
 	}
 	.toggle {
 		display: flex;
@@ -777,42 +807,6 @@
 	}
 	.player-body[hidden] {
 		display: none;
-	}
-	/* 左端のつまみ。見た目は細い線、つかめる幅は広め */
-	.resizer {
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		left: -4px;
-		z-index: 2;
-		width: 8px;
-		cursor: col-resize;
-	}
-	.resizer::after {
-		content: '';
-		position: absolute;
-		top: 0;
-		bottom: 0;
-		left: 3px;
-		width: 2px;
-		background: transparent;
-		transition: background 0.15s;
-	}
-	.resizer:hover::after,
-	.resizer:focus-visible::after,
-	main.resizing .resizer::after {
-		background: var(--accent);
-	}
-	.resizer:focus-visible {
-		outline: none;
-	}
-	/* ドラッグ中は文字が選択されたり、図が反応したりしないように */
-	main.resizing {
-		cursor: col-resize;
-		user-select: none;
-	}
-	main.resizing :global(.canvas) {
-		pointer-events: none;
 	}
 	/* 畳んだときは縦長の細い帯 */
 	.reopen {

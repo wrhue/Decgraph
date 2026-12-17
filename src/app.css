@@ -312,3 +312,19 @@ select.field {
 	border-radius: 999px;
 	background: #cfd5de padding-box;
 }
+
+/* ペーンの大きさを変えている間は、文字選択や図の操作を止める(Resizer.svelte) */
+body.dg-resizing {
+	user-select: none;
+}
+body.dg-resizing-x,
+body.dg-resizing-x * {
+	cursor: col-resize !important;
+}
+body.dg-resizing-y,
+body.dg-resizing-y * {
+	cursor: row-resize !important;
+}
+body.dg-resizing .canvas {
+	pointer-events: none;
+}

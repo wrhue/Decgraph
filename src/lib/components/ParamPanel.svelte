@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
 	import Plus from '@lucide/svelte/icons/plus';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
@@ -20,7 +21,8 @@
 		onremove,
 		spotlight,
 		onspot,
-		onpick
+		onpick,
+		oncollapse
 	}: {
 		schema: Schema;
 		onfield: (key: 'title' | 'version' | 'strict', value: string | boolean | null) => void;
@@ -34,6 +36,8 @@
 		onspot: (target: NamedRef) => void;
 		/** 一覧のノードを選んだとき */
 		onpick: (id: string) => void;
+		/** パネルを畳む。渡されたときだけボタンを出す */
+		oncollapse?: () => void;
 	} = $props();
 
 	const isSpot = (kind: NamedRef['kind'], name: string) =>
@@ -93,6 +97,11 @@
 	<div class="panel-head">
 		<SlidersHorizontal size={15} strokeWidth={2} />
 		<h2 class="panel-title">グラフ</h2>
+		{#if oncollapse}
+			<button class="btn ghost icon collapse" onclick={oncollapse} title="グラフパネルを畳む" aria-label="グラフパネルを畳む">
+				<PanelLeftClose size={15} />
+			</button>
+		{/if}
 	</div>
 
 	<div class="scroll">
@@ -218,6 +227,12 @@
 </aside>
 
 <style>
+	.collapse {
+		width: 28px;
+		height: 28px;
+		margin-left: auto;
+		color: var(--muted);
+	}
 	.panel {
 		position: relative;
 		z-index: 1;
