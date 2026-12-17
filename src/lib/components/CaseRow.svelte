@@ -12,6 +12,7 @@
 
 <script lang="ts">
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import Plus from '@lucide/svelte/icons/plus';
 	import Wand from '@lucide/svelte/icons/wand-sparkles';
 	import { untrack } from 'svelte';
 	import { CMP_OPS, type CmpOp } from '#lib/core/expr.ts';
@@ -70,6 +71,13 @@
 		return typeof opt?.value === 'number' ? String(opt.value) : JSON.stringify(value);
 	}
 
+	/** 今の条件があれば「かつ」でつなげて足す。|| を含む式は括弧でくくって意味を保つ */
+	function addCondition(cond: string): string {
+		const cur = text.trim();
+		if (!cur) return cond;
+		return `${cur.includes('||') ? `(${cur})` : cur} && ${cond}`;
+	}
+
 	const commit = (when: string) => {
 		if (when.trim() && when.trim() !== edge.when) onwhen(edge.index, when.trim());
 	};
@@ -104,13 +112,24 @@
 				bind:value={text}
 				onblur={() => commit(text)}
 			/>
+			{#if variables.length}
+				<button
+					type="button"
+					class="btn icon builder-toggle"
+					class:active={showBuilder}
+					onclick={() => (showBuilder = !showBuilder)}
+					aria-expanded={showBuilder}
+					title="かんたん設定で条件を作る"
+					aria-label="かんたん設定で条件を作る"
+				>
+					<Wand size={14} />
+				</button>
+			{/if}
 		</form>
 	{/if}
 
-	{#if variables.length}
-		<button class="builder-toggle" onclick={() => (showBuilder = !showBuilder)} aria-expanded={showBuilder}>
-			<Wand size={13} />かんたん設定で条件を作る
-		</button>
+	<!-- else は「それ以外すべて」なので条件は作らない -->
+	{#if !edge.isElse && variables.length}
 		{#if showBuilder}
 			<div class="builder">
 				<select class="field" aria-label="変数" value={ref} onchange={(e) => pickVariable(e.currentTarget.value)}>
@@ -146,7 +165,13 @@
 						{/each}
 					</select>
 				</div>
-				<button class="btn soft" onclick={() => commit(`${ref} ${op} ${literal()}`)}>この条件にする</button>
+				<button
+					class="btn soft add"
+					onclick={() => commit(addCondition(`${ref} ${op} ${literal()}`))}
+					title={text.trim() ? '今の条件に「かつ」で足す' : 'この条件にする'}
+				>
+					<Plus size={14} />{text.trim() ? 'かつ で追加' : '追加'}
+				</button>
 			</div>
 		{/if}
 	{/if}
@@ -198,17 +223,26 @@
 		color: var(--text-2);
 		font-size: 12px;
 	}
+	form {
+		display: flex;
+		gap: 4px;
+	}
+	form .field {
+		flex: 1;
+		min-width: 0;
+	}
 	.builder-toggle {
-		display: inline-flex;
-		align-items: center;
-		gap: 5px;
-		margin-top: 8px;
-		padding: 0;
-		border: none;
-		background: none;
+		flex: none;
+		width: 30px;
+		height: 30px;
+		border: 1px solid var(--line);
+		background: var(--surface);
 		color: var(--accent);
-		font-size: 12px;
-		cursor: pointer;
+	}
+	.builder-toggle:hover,
+	.builder-toggle.active {
+		border-color: var(--accent);
+		background: var(--accent-soft);
 	}
 	.builder {
 		display: flex;
@@ -232,7 +266,8 @@
 		flex: none;
 		width: 118px;
 	}
-	.builder .btn {
+	.builder .add {
 		align-self: flex-end;
+		gap: 4px;
 	}
 </style>
