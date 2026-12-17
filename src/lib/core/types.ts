@@ -1,6 +1,6 @@
 export type AnswerType = 'text' | 'number' | 'boolean' | 'select' | 'multi_select' | 'date';
 export type ParamType = 'text' | 'number' | 'boolean';
-export type NodeType = 'start' | 'question' | 'match' | 'merge' | 'result';
+export type NodeType = 'start' | 'question' | 'match' | 'merge' | 'count' | 'interrupt' | 'result';
 
 export type Scalar = string | number | boolean;
 /** 回答・パラメーターの値。null は未回答。 */
@@ -18,6 +18,13 @@ export interface ParamDef {
 	default: Scalar | null;
 }
 
+/** グラフのプライベート変数。回答者は変えられず、count ノードで増える */
+export interface VarDef {
+	name: string;
+	label?: string;
+	default: number;
+}
+
 export interface NodeDef {
 	id: string;
 	type: NodeType;
@@ -30,6 +37,12 @@ export interface NodeDef {
 	options?: Option[];
 	/** question のみ。省略時 true */
 	required: boolean;
+	/** count のみ。増やす変数と増やす量(省略時 1) */
+	var?: string;
+	by?: number;
+	/** interrupt のみ。割り込む条件(原文)とそのパース結果 */
+	when?: string;
+	expr?: import('./expr').Expr;
 	pos?: [number, number];
 }
 
@@ -51,6 +64,7 @@ export interface Schema {
 	title?: string;
 	strict: boolean;
 	params: ParamDef[];
+	vars: VarDef[];
 	nodes: NodeDef[];
 	edges: EdgeDef[];
 }

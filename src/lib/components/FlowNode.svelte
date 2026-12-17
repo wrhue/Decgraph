@@ -67,7 +67,7 @@
 				isConnectable={false}
 			/>
 		{/each}
-	{:else if node.type !== 'start'}
+	{:else if node.type !== 'start' && node.type !== 'interrupt'}
 		<Handle type="target" position={Position.Top} />
 	{/if}
 
@@ -85,7 +85,14 @@
 				<span class="id">{node.id}</span>
 				<span class="kind">{kind.label}</span>
 			</div>
-			{#if node.label}
+			{#if node.type === 'count'}
+				<div class="label" title={node.label}>
+					<code>${node.var} {(node.by ?? 1) < 0 ? '−' : '+'}{Math.abs(node.by ?? 1)}</code>{node.label ? ` ${node.label}` : ''}
+				</div>
+			{:else if node.type === 'interrupt'}
+				<div class="label" title={node.label}>{node.label ?? '条件を満たしたら即ここへ'}</div>
+				<code class="cond" title={node.when}>{node.when ?? '(条件なし)'}</code>
+			{:else if node.label}
 				<div class="label" title={node.label}>{node.label}</div>
 			{:else if isMatch}
 				<div class="label">{data.branches.length ? `${data.branches.length} 方向に分岐` : '分岐先がありません'}</div>
@@ -187,6 +194,58 @@
 		border-radius: 50%;
 		background: var(--ok-soft);
 		color: var(--ok);
+	}
+
+	/* 加算: 水色の小さなカプセル。通ると変数が増える */
+	.node.count {
+		padding: 0 12px;
+		border: 1.5px solid #99d5e0;
+		border-radius: 999px;
+		background: #f0fafc;
+	}
+	.node.count .icon {
+		width: 24px;
+		height: 24px;
+		border-radius: 50%;
+		background: #0e7490;
+		color: #fff;
+	}
+	.node.count .kind {
+		color: #0e7490;
+		font-weight: 600;
+	}
+	.node.count .label code {
+		color: #0e7490;
+		font-weight: 600;
+	}
+
+	/* 割り込み: ローズ色。入力ソケットがなく、条件を満たすとどこからでも飛んでくる入口 */
+	.node.interrupt {
+		border: 1.5px dashed #f43f5e;
+		border-radius: 12px;
+		background: linear-gradient(180deg, #fff1f3, #fff);
+	}
+	.node.interrupt .icon {
+		background: #e11d48;
+		color: #fff;
+	}
+	.node.interrupt .kind {
+		color: #e11d48;
+		font-weight: 600;
+	}
+	.node.interrupt .cond {
+		display: block;
+		margin-top: 3px;
+		overflow: hidden;
+		color: #be123c;
+		font-size: 10.5px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.node.interrupt.visited,
+	.node.interrupt.current {
+		border-style: solid;
+		box-shadow: 0 0 0 4px rgb(244 63 94 / 0.2);
 	}
 
 	/* 合流: 紫のカプセル型。入力ごとに上辺へソケットを並べる */

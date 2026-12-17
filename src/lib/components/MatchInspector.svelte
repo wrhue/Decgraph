@@ -26,7 +26,8 @@
 			...schema.nodes
 				.filter((n) => n.type === 'question' && upstream.has(n.id))
 				.map((n) => ({ ref: n.id, label: n.label, type: n.answer ?? 'text', options: n.options })),
-			...schema.params.map((p) => ({ ref: `::${p.name}`, label: p.label, type: p.type }))
+			...schema.params.map((p) => ({ ref: `::${p.name}`, label: p.label, type: p.type })),
+			...schema.vars.map((v) => ({ ref: `$${v.name}`, label: v.label, type: 'number' as const }))
 		];
 	});
 </script>

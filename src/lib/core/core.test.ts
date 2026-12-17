@@ -436,10 +436,32 @@ describe('判定・合流ノードとライセンス判定テンプレート', (
 
 	it('回答YAMLの _meta に判定が入り、合流ノードは回答に出ない', () => {
 		const r = walk(s, JP, { usage_type: 'education', edu_purpose: 'admin' }, 100);
-		expect(r.visited).toEqual(['start', 'usage_type', 'usage_gate', 'edu_purpose', 'edu_gate', 'to_public', 'r_public']);
+		expect(r.visited).toEqual(['start', 'region_gate', 'usage_type', 'usage_gate', 'edu_purpose', 'edu_gate', 'to_public', 'r_public']);
 		const out = parse(buildAnswerYaml(s, JP, r, new Date(0)));
 		expect(out._meta.result).toBe('r_public');
 		expect(Object.keys(out)).toEqual(['_meta', 'usage_type', 'edu_purpose']);
+	});
+
+	it('割り込み: 特殊な条件が2つ以上になった時点で、残りの質問を省いて個別契約へ', () => {
+		const US = { ...JP, region: 'US' };
+		// 海外 + グループ会社 → 再配布の質問を飛ばして個別契約
+		const r = walk(s, US, { usage_type: 'company', employees: 300, affiliates: true }, 100);
+		expect(r.current).toBeNull();
+		expect(r.outcome?.id).toBe('r_custom');
+		expect(r.interruptedBy).toBe('special_case');
+		expect(r.vars).toEqual({ special: 2 });
+		expect(r.answered).toEqual(['usage_type', 'employees', 'affiliates']);
+		expect(r.visited.slice(-4)).toEqual(['c_affiliates', 'special_case', 'to_custom', 'r_custom']);
+		const out = parse(buildAnswerYaml(s, US, r, new Date(0)));
+		expect(out._meta.interrupted_by).toBe('special_case');
+		expect(out._meta.vars).toEqual({ special: 2 });
+		// 1つだけなら割り込まない
+		const jp = walk(s, JP, { usage_type: 'company', employees: 300, affiliates: true, redistribute: false }, 100);
+		expect(jp.outcome?.id).toBe('r_enterprise');
+		expect(jp.interruptedBy).toBeNull();
+		expect(jp.vars).toEqual({ special: 1 });
+		expect(judge({ usage_type: 'npo', npo_type: 'general', npo_staff: 80 }, US)).toBe('r_custom');
+		expect(judge({ usage_type: 'education', edu_purpose: 'research', joint_research: true }, US)).toBe('r_custom');
 	});
 
 	const head = `id: t\nversion: 1\nnodes:\n  - { id: start, type: start }\n  - { id: q, type: question, answer: text }\n  - { id: done, type: result, label: 完了 }\n`;
@@ -448,6 +470,28 @@ describe('判定・合流ノードとライセンス判定テンプレート', (
 		expect(errors(`${head}edges:\n  - { from: start, to: done }\n  - { from: done, to: q }`).join()).toContain('判定「done」から線は出せません');
 		expect(warnings(`${head}edges:\n  - { from: start, to: q }`).join()).toContain('「q」の先に線がないため');
 		expect(errors(head.replace('label: 完了 ', '') + 'edges:\n  - { from: start, to: done }').join()).toContain('label');
+	});
+
+	it('割り込み: 線は入れられず、条件で設問は参照できない。未定義の変数はエラー', () => {
+		const base = `${head}  - { id: c, type: count, var: n }\n  - { id: i, type: interrupt, when: '$n >= 1' }\nvars:\n  n: 0\n`;
+		const ok = `${base}edges:\n  - { from: start, to: q }\n  - { from: q, to: c }\n  - { from: c, to: done }\n  - { from: i, to: done }`;
+		expect(errors(ok)).toEqual([]);
+		expect(errors(`${ok}\n  - { from: q, to: i }`).join()).toContain('割り込みノードには線を入れられません');
+		expect(errors(ok.replace("'$n >= 1'", "'q == 1'")).join()).toContain('設問「q」を参照できません');
+		expect(errors(ok.replace("'$n >= 1'", "'$m >= 1'")).join()).toContain('変数「$m」');
+		expect(errors(ok.replace('var: n', 'var: m')).join()).toContain('変数「m」');
+		// 割り込み先は start から行けなくても、割り込みからたどり着ける
+		expect(warnings(ok).join()).not.toContain('たどり着けません');
+		// 割り込みは1回だけ
+		const sc = parseSchema(ok).schema!;
+		const r = walk(sc, {}, { q: 'x' }, 100);
+		expect(r.visited).toEqual(['start', 'q', 'c', 'i', 'done']);
+		expect(r.interruptedBy).toBe('i');
+	});
+
+	it('$変数は名前変更で書き換えられない', () => {
+		expect(rewriteRefs('$region > 1 && region == 2', (r) => (r.kind === 'bare' ? 'area' : null))).toBe('$region > 1 && area == 2');
+		expect(evaluate(parseExpr('$n >= 2'), { answers: {}, params: {}, nodeIds: new Set(), vars: { n: 2 } })).toBe(true);
 	});
 
 	it('合流: 出力は1本まで、入力1本以下は警告、条件式からは参照できない', () => {

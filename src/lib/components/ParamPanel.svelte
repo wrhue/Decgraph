@@ -160,6 +160,22 @@
 				{/each}
 			</ul>
 
+			{#if schema.vars.length}
+				<h3 class="section-title vars-title">変数</h3>
+				<p class="hint">
+					グラフの中だけで使う数です。加算ノードを通ると増え、分岐や割り込みの条件で <code>$名前</code> と書いて使います。
+				</p>
+				<ul class="vars">
+					{#each schema.vars as v (v.name)}
+						<li>
+							<code>${v.name}</code>
+							<span class="var-label">{v.label ?? ''}</span>
+							<span class="var-default">初期値 {v.default}</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+
 			<div class="legend">
 				{#each Object.entries(PARAM_LABEL) as [type, label] (type)}
 					<span><i class="pin {type}"></i>{label}</span>
@@ -228,6 +244,41 @@
 		margin: 4px 0 0 84px;
 		color: var(--danger);
 		font-size: 11.5px;
+	}
+	.vars-title {
+		margin: 18px 0 4px;
+	}
+	.vars {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin: 0 0 10px;
+		padding: 0;
+		list-style: none;
+	}
+	.vars li {
+		display: grid;
+		grid-template-columns: auto 1fr auto;
+		align-items: center;
+		gap: 8px;
+		padding: 7px 10px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		font-size: 12px;
+	}
+	.vars code {
+		color: #0e7490;
+		font-weight: 600;
+	}
+	.var-label {
+		overflow: hidden;
+		color: var(--text-2);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.var-default {
+		color: var(--muted);
+		font-size: 11px;
 	}
 	.params {
 		display: flex;

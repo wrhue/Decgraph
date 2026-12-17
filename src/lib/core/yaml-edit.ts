@@ -156,9 +156,11 @@ function nodeIdSet(doc: Document): Set<string> {
 }
 
 function rewriteWhens(doc: Document, rename: (ref: Ref) => string | null) {
+	// match の枝の when と、割り込みノードの when の両方を書き換える
 	const edges = doc.get('edges');
-	if (!isSeq(edges)) return;
-	for (const e of edges.items) {
+	const nodes = doc.get('nodes');
+	const items = [...(isSeq(edges) ? edges.items : []), ...(isSeq(nodes) ? nodes.items : [])];
+	for (const e of items) {
 		if (!isMap(e)) continue;
 		const when = e.get('when');
 		if (typeof when !== 'string' || when.trim() === 'else') continue;

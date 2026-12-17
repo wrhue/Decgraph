@@ -11,6 +11,7 @@
 	import { buildAnswerYaml, initialParams, type WalkResult } from '#lib/core/play.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import FileCode from '@lucide/svelte/icons/file-code';
+	import Zap from '@lucide/svelte/icons/zap';
 	import AnswerYaml from './AnswerYaml.svelte';
 	import QuestionForm from './QuestionForm.svelte';
 
@@ -153,6 +154,11 @@
 						<div class="outcome">
 							<span class="eyebrow"><BadgeCheck size={15} />判定結果</span>
 							<h3>{result.outcome.label}</h3>
+							{#if result.interruptedBy}
+								<p class="interrupted">
+									<Zap size={13} />割り込み「{byId.get(result.interruptedBy)?.label ?? result.interruptedBy}」により、残りの質問を省いて判定しました
+								</p>
+							{/if}
 							{#if result.outcome.description}<p>{result.outcome.description}</p>{/if}
 							<code class="outcome-id">{result.outcome.id}</code>
 						</div>
@@ -337,6 +343,16 @@
 		margin: 8px 0 0;
 		color: var(--text-2);
 		line-height: 1.7;
+	}
+	.outcome .interrupted {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		padding: 6px 10px;
+		border-radius: 8px;
+		background: #fff1f3;
+		color: #be123c;
+		font-size: 12px;
 	}
 	.outcome-id {
 		display: inline-block;

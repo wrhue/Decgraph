@@ -8,6 +8,8 @@
 # - 有給職員 50 人以上の NPO と、企業との共同研究は「商用」扱い(合流 as_commercial → 再配布の質問)
 # - オンプレミス版はエンタープライズでしか提供されない
 # - 大企業とみなす従業員数は、グラフパラメーター seat_threshold で変えられる
+# - 特殊な条件(海外・グループ会社・共同研究・大規模 NPO・独立行政法人)を数え、
+#   2 つ以上になった時点で残りの質問を省き、割り込み special_case から「個別契約」へ
 id: kumo_license
 version: 2026.12
 title: Kumo Studio ライセンス判定(架空)
@@ -27,9 +29,20 @@ params:
     default: 250
     label: 大企業とみなす従業員数
 
+vars:
+  special:
+    default: 0
+    label: 特殊な条件の数
+
 nodes:
   - id: start
     type: start
+  - id: region_gate
+    type: match
+  - id: c_overseas
+    type: count
+    var: special
+    label: 海外
 
   # ---------------------------------------------------------------- 利用者の種類
   - id: usage_type
@@ -81,6 +94,12 @@ nodes:
     type: question
     label: グループ会社や子会社でも使いますか?
     answer: boolean
+  - id: affiliates_gate
+    type: match
+  - id: c_affiliates
+    type: count
+    var: special
+    label: グループ会社
   - id: as_commercial
     type: merge
     label: 商用利用として扱う
@@ -119,6 +138,10 @@ nodes:
     answer: number
   - id: npo_staff_gate
     type: match
+  - id: c_large_npo
+    type: count
+    var: special
+    label: 大規模 NPO
 
   # ---------------------------------------------------------------- 教育機関
   - id: edu_purpose
@@ -143,6 +166,10 @@ nodes:
     answer: boolean
   - id: research_gate
     type: match
+  - id: c_joint
+    type: count
+    var: special
+    label: 共同研究
 
   # ---------------------------------------------------------------- 官公庁
   - id: gov_level
@@ -155,6 +182,16 @@ nodes:
       - { value: agency, label: 独立行政法人・公社など }
   - id: gov_gate
     type: match
+  - id: c_agency
+    type: count
+    var: special
+    label: 独立行政法人
+
+  # ---------------------------------------------------------------- 割り込み
+  - id: special_case
+    type: interrupt
+    label: 特殊な条件が 2 つ以上
+    when: '$special >= 2'
 
   # ---------------------------------------------------------------- 判定の手前で線を束ねる
   - id: to_free
@@ -203,7 +240,10 @@ nodes:
     description: 製品への組み込み・再配布や、海外の公共機関は、営業窓口との個別契約になります。
 
 edges:
-  - { from: start, to: usage_type }
+  - { from: start, to: region_gate }
+  - { from: region_gate, to: c_overseas, when: '::region != "JP"' }
+  - { from: region_gate, to: usage_type, when: else }
+  - { from: c_overseas, to: usage_type }
   - { from: usage_type, to: usage_gate }
   - { from: usage_gate, to: personal_commercial, when: 'usage_type == "personal"' }
   - { from: usage_gate, to: as_corporate, when: 'usage_type == "company"' }
@@ -228,7 +268,10 @@ edges:
   - { from: founded_years, to: startup_gate }
   - { from: startup_gate, to: to_free, when: 'founded_years <= 3 && ::region == "JP"' }
   - { from: startup_gate, to: as_commercial, when: else }
-  - { from: affiliates, to: as_commercial }
+  - { from: affiliates, to: affiliates_gate }
+  - { from: affiliates_gate, to: c_affiliates, when: 'affiliates' }
+  - { from: affiliates_gate, to: as_commercial, when: else }
+  - { from: c_affiliates, to: as_commercial }
   - { from: as_commercial, to: redistribute }
   - { from: redistribute, to: redistribute_gate }
   - { from: redistribute_gate, to: to_custom, when: 'redistribute' }
@@ -247,7 +290,8 @@ edges:
   - { from: npo_staff, to: npo_staff_gate }
   - { from: npo_staff_gate, to: to_free, when: 'npo_type == "certified" && npo_staff < 50' }
   - { from: npo_staff_gate, to: to_standard, when: 'npo_staff < 50' }
-  - { from: npo_staff_gate, to: as_commercial, when: else }
+  - { from: npo_staff_gate, to: c_large_npo, when: else }
+  - { from: c_large_npo, to: as_commercial }
 
   # 教育機関(共同研究は商用扱い)
   - { from: edu_purpose, to: edu_gate }
@@ -258,14 +302,19 @@ edges:
   - { from: students_gate, to: to_free, when: 'students <= 500' }
   - { from: students_gate, to: to_enterprise, when: else }
   - { from: joint_research, to: research_gate }
-  - { from: research_gate, to: as_commercial, when: 'joint_research' }
+  - { from: research_gate, to: c_joint, when: 'joint_research' }
+  - { from: c_joint, to: as_commercial }
   - { from: research_gate, to: to_public, when: else }
 
   # 官公庁(独立行政法人は法人扱い)
   - { from: gov_level, to: gov_gate }
   - { from: gov_gate, to: to_custom, when: '::region != "JP"' }
-  - { from: gov_gate, to: as_corporate, when: 'gov_level == "agency"' }
+  - { from: gov_gate, to: c_agency, when: 'gov_level == "agency"' }
+  - { from: c_agency, to: as_corporate }
   - { from: gov_gate, to: to_public, when: else }
+
+  # 割り込み: 特殊な条件が 2 つ以上になったら即「個別契約」へ
+  - { from: special_case, to: to_custom }
 
   # 合流から判定へ(判定に入る線はそれぞれ 1 本だけ)
   - { from: to_free, to: r_free }

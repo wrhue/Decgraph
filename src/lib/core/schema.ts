@@ -9,12 +9,14 @@ import type {
 	ParamType,
 	Problem,
 	Scalar,
-	Schema
+	Schema,
+	VarDef
 } from './types';
 
 export const UID_RE = /^[a-z][a-z0-9_]*$/;
 export const VERSION_RE = /^[A-Za-z0-9.]+$/;
 const RESERVED = new Set(['true', 'false', 'else', 'contains', 'and', 'or', 'not']);
+const NODE_TYPES = ['start', 'question', 'match', 'merge', 'count', 'interrupt', 'result'];
 const ANSWER_TYPES: AnswerType[] = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
 const PARAM_TYPES: ParamType[] = ['text', 'number', 'boolean'];
 const UID_HINT = '英小文字で始まる snake_case(a-z, 0-9, _)';
@@ -151,6 +153,28 @@ export function parseSchema(text: string): ParseResult {
 		});
 	}
 
+	// --- vars(グラフのプライベート変数)
+	const vars: VarDef[] = [];
+	if (raw.vars !== undefined && raw.vars !== null && !isRec(raw.vars)) {
+		err('vars は「名前: { default, label }」のマッピングで指定してください');
+	}
+	for (const [name, def] of Object.entries(isRec(raw.vars) ? raw.vars : {})) {
+		if (!UID_RE.test(name)) {
+			err(`変数名「${name}」が不正です。${UID_HINT}にしてください`);
+			continue;
+		}
+		// `risk: 0` の省略形も許す
+		const d = isRec(def) ? def : { default: def };
+		if (d.default !== undefined && d.default !== null && typeof d.default !== 'number') {
+			err(`変数「${name}」の default は数値で指定してください`);
+		}
+		vars.push({
+			name,
+			default: typeof d.default === 'number' ? d.default : 0,
+			label: typeof d.label === 'string' ? d.label : undefined
+		});
+	}
+
 	// --- nodes
 	const nodes: NodeDef[] = [];
 	const byId = new Map<string, NodeDef>();
@@ -164,8 +188,8 @@ export function parseSchema(text: string): ParseResult {
 		if (RESERVED.has(nid)) return err(`「${nid}」は予約語なので id に使えません`);
 		if (byId.has(nid)) return err(`id「${nid}」が重複しています`, { node: nid });
 		const type = n.type;
-		if (!(['start', 'question', 'match', 'merge', 'result'] as unknown[]).includes(type)) {
-			return err(`「${nid}」の type は start / question / match / merge / result のいずれかです`);
+		if (!NODE_TYPES.includes(type as string)) {
+			return err(`「${nid}」の type は ${NODE_TYPES.join(' / ')} のいずれかです`);
 		}
 		const node: NodeDef = {
 			id: nid,
@@ -184,6 +208,27 @@ export function parseSchema(text: string): ParseResult {
 		}
 		if (type === 'result' && !node.label) {
 			err(`判定「${nid}」には label(判定の名前)が必要です`, { node: nid });
+		}
+		if (type === 'count') {
+			node.var = typeof n.var === 'string' ? n.var : undefined;
+			if (!node.var) err(`加算「${nid}」には var(増やす変数名)が必要です`, { node: nid });
+			if (n.by !== undefined && typeof n.by !== 'number') {
+				err(`加算「${nid}」の by は数値で指定してください`, { node: nid });
+			}
+			node.by = typeof n.by === 'number' ? n.by : 1;
+		}
+		if (type === 'interrupt') {
+			node.when = isScalarValue(n.when) ? String(n.when).trim() : undefined;
+			if (!node.when) {
+				err(`割り込み「${nid}」には when(割り込む条件)が必要です`, { node: nid });
+			} else {
+				try {
+					node.expr = parseExpr(node.when);
+				} catch (ex) {
+					if (!(ex instanceof ExprError)) throw ex;
+					err(`割り込み「${nid}」: 条件式「${node.when}」が読めません。${ex.message}`, { node: nid });
+				}
+			}
 		}
 		if (type === 'question') {
 			node.answer = n.answer as AnswerType;
@@ -227,6 +272,9 @@ export function parseSchema(text: string): ParseResult {
 		const edge: EdgeDef = { index: i, from, to, when, isElse: when === 'else' };
 		const name = `${from} → ${to}`;
 		if (byId.get(to)!.type === 'start') err(`${name}: start ノードには線を入れられません`, at);
+		if (byId.get(to)!.type === 'interrupt') {
+			err(`${name}: 割り込みノードには線を入れられません。条件を満たすと、どこからでも飛んできます`, at);
+		}
 		if (byId.get(from)!.type === 'match') {
 			if (when === undefined || when === '') {
 				err(`${name}: match から出る線には when が必要です(それ以外すべてなら when: else)`, at);
@@ -250,6 +298,7 @@ export function parseSchema(text: string): ParseResult {
 		title: typeof raw.title === 'string' ? raw.title : undefined,
 		strict: raw.strict === true,
 		params,
+		vars,
 		nodes,
 		edges
 	};
@@ -262,6 +311,8 @@ type Report = (message: string, at?: Partial<Problem>) => void;
 function validateGraph(schema: Schema, err: Report, warn: Report) {
 	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
 	const paramNames = new Set(schema.params.map((p) => p.name));
+	const varNames = new Set(schema.vars.map((v) => v.name));
+	const interrupts = schema.nodes.filter((n) => n.type === 'interrupt');
 
 	const starts = schema.nodes.filter((n) => n.type === 'start');
 	if (starts.length === 0) err('start ノードが1つ必要です');
@@ -285,6 +336,22 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 			const ins = schema.edges.filter((e) => e.to === n.id).length;
 			if (ins < 2) warn(`合流「${n.id}」に入る線が${ins}本です。合流は2本以上をまとめるときに使います`, { node: n.id });
 			if (outs.length === 0) warn(`合流「${n.id}」から線が出ていません`, { node: n.id });
+		}
+		if (n.type === 'count' && n.var && !varNames.has(n.var)) {
+			err(`加算「${n.id}」: 変数「${n.var}」は vars に定義されていません`, { node: n.id });
+		}
+		if (n.type === 'interrupt') {
+			if (outs.length === 0) warn(`割り込み「${n.id}」から線が出ていません`, { node: n.id });
+			// 割り込みはどこからでも起きるので、どの設問を通ったかは分からない
+			for (const ref of n.expr ? collectRefs(n.expr) : []) {
+				if (ref.kind === 'var') {
+					if (!varNames.has(ref.name)) err(`割り込み「${n.id}」: 変数「$${ref.name}」は vars に定義されていません`, { node: n.id });
+				} else if (ref.kind === 'param') {
+					if (!paramNames.has(ref.name)) err(`割り込み「${n.id}」: パラメーター「${ref.name}」は定義されていません`, { node: n.id });
+				} else {
+					err(`割り込み「${n.id}」: 条件では設問「${ref.name}」を参照できません。$変数 か ::パラメーター を使ってください`, { node: n.id });
+				}
+			}
 		}
 		if (paramNames.has(n.id)) {
 			warn(`「${n.id}」はパラメーター名と同じです。式中の ${n.id} はノードを、::${n.id} はパラメーターを指します`, {
@@ -310,9 +377,11 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		}
 	}
 
-	const fromStart = reachable(schema, start);
+	// 割り込みもたどり着く入口になる
+	const entries = [start, ...interrupts.map((n) => n.id)];
+	const fromStart = new Set(entries.flatMap((id) => [...reachable(schema, id)]));
 	for (const n of schema.nodes) {
-		if (!fromStart.has(n.id)) warn(`「${n.id}」は start からたどり着けません`, { node: n.id });
+		if (!fromStart.has(n.id)) warn(`「${n.id}」は start からも割り込みからもたどり着けません`, { node: n.id });
 	}
 
 	// --- 条件式の参照チェック
@@ -322,6 +391,10 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		const where = `${edge.from} → ${edge.to}`;
 		const upstream = ancestors(schema, edge.from);
 		for (const ref of collectRefs(edge.expr)) {
+			if (ref.kind === 'var') {
+				if (!varNames.has(ref.name)) err(`${where}: 変数「$${ref.name}」は vars に定義されていません`, at);
+				continue;
+			}
 			if (ref.kind === 'param') {
 				if (ref.graph !== null && ref.graph !== schema.id) {
 					err(`${where}: 「${ref.graph}::${ref.name}」のグラフ名がこのスキーマの id(${schema.id})と違います`, at);
@@ -343,7 +416,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 				err(`${where}: 「${ref.name}」は設問ではないので値を参照できません`, at);
 			} else if (!upstream.has(ref.name)) {
 				err(`${where}: 「${ref.name}」は「${edge.from}」の上流にありません`, at);
-			} else if (schema.strict && reachable(schema, start, ref.name).has(edge.from)) {
+			} else if (schema.strict && entries.some((id) => reachable(schema, id, ref.name).has(edge.from))) {
 				err(`${where}: 「${ref.name}」を通らずに「${edge.from}」へ来る経路があります(strict モード)`, at);
 			}
 		}
@@ -356,7 +429,7 @@ export function paramUsage(schema: Schema, name: string): number {
 	return schema.edges.filter((e) =>
 		e.expr
 			? collectRefs(e.expr).some((r) =>
-					r.kind === 'param' ? r.name === name : r.name === name && !nodeIds.has(name)
+					r.kind === 'param' ? r.name === name : r.kind === 'bare' && r.name === name && !nodeIds.has(name)
 				)
 			: false
 	).length;

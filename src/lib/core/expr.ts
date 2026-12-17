@@ -5,7 +5,7 @@
 //   not     := '!' not | cmp
 //   cmp     := primary (('==' | '!=' | '>' | '>=' | '<' | '<=' | 'contains') primary)?
 //   primary := 数値 | 文字列 | true | false | 参照 | '(' or ')'
-//   参照    := uid | '::' name | graphid '::' name
+//   参照    := uid | '::' name | graphid '::' name | '$' 変数名
 
 import type { Scalar, Value } from './types';
 
@@ -18,13 +18,16 @@ export type Expr =
 	| { k: 'ref'; name: string }
 	/** `::name` または `graphid::name` */
 	| { k: 'param'; graph: string | null; name: string }
+	/** `$name`。グラフのプライベート変数(vars) */
+	| { k: 'var'; name: string }
 	| { k: 'not'; e: Expr }
 	| { k: 'logic'; op: '&&' | '||'; l: Expr; r: Expr }
 	| { k: 'cmp'; op: CmpOp; l: Expr; r: Expr };
 
 export type Ref =
 	| { kind: 'bare'; name: string }
-	| { kind: 'param'; graph: string | null; name: string };
+	| { kind: 'param'; graph: string | null; name: string }
+	| { kind: 'var'; name: string };
 
 export class ExprError extends Error {}
 
@@ -32,6 +35,7 @@ type Tok =
 	| { t: 'num'; v: number }
 	| { t: 'str'; v: string }
 	| { t: 'id'; v: string }
+	| { t: 'var'; v: string }
 	| { t: 'op'; v: string };
 
 const OPS = ['::', '==', '!=', '>=', '<=', '&&', '||', '>', '<', '!', '(', ')'];
@@ -63,6 +67,13 @@ function tokenize(src: string): Tok[] {
 			if (j >= src.length) throw new ExprError(`文字列が閉じられていません(${i + 1}文字目)`);
 			toks.push({ t: 'str', v: s });
 			i = j + 1;
+			continue;
+		}
+		if (c === '$') {
+			const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i + 1));
+			if (!name) throw new ExprError(`「$」の後に変数名が必要です(${i + 1}文字目)`);
+			toks.push({ t: 'var', v: name[0] });
+			i += 1 + name[0].length;
 			continue;
 		}
 		const op = OPS.find((o) => src.startsWith(o, i));
@@ -131,6 +142,7 @@ export function parseExpr(src: string): Expr {
 		if (!t) throw new ExprError('式が途中で終わっています');
 		p++;
 		if (t.t === 'num' || t.t === 'str') return { k: 'lit', value: t.v };
+		if (t.t === 'var') return { k: 'var', name: t.v };
 		if (t.t === 'op' && t.v === '(') {
 			const e = or();
 			if (!isOp(')')) throw new ExprError(`「)」が必要ですが ${show(peek())} があります`);
@@ -178,6 +190,9 @@ export function collectRefs(e: Expr, out: Ref[] = []): Ref[] {
 		case 'param':
 			out.push({ kind: 'param', graph: e.graph, name: e.name });
 			break;
+		case 'var':
+			out.push({ kind: 'var', name: e.name });
+			break;
 		case 'not':
 			collectRefs(e.e, out);
 			break;
@@ -205,6 +220,13 @@ export function rewriteRefs(src: string, rename: (ref: Ref) => string | null): s
 			while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
 			out += src.slice(i, j + 1);
 			i = j + 1;
+			continue;
+		}
+		// $変数 はノードやパラメーターの名前変更の対象にしない
+		if (c === '$') {
+			const name = identAt(i + 1) ?? '';
+			out += `$${name}`;
+			i += 1 + name.length;
 			continue;
 		}
 		if (src.startsWith('::', i)) {
@@ -241,6 +263,8 @@ export interface Scope {
 	params: Record<string, Value>;
 	/** スキーマ内の全ノードid。接頭辞なしの名前がノードかパラメーターかの判定に使う */
 	nodeIds: ReadonlySet<string>;
+	/** グラフのプライベート変数の現在値 */
+	vars?: Record<string, number>;
 }
 
 function valueOf(e: Expr, s: Scope): Value {
@@ -251,6 +275,8 @@ function valueOf(e: Expr, s: Scope): Value {
 			return (s.nodeIds.has(e.name) ? s.answers[e.name] : s.params[e.name]) ?? null;
 		case 'param':
 			return s.params[e.name] ?? null;
+		case 'var':
+			return s.vars?.[e.name] ?? null;
 		default:
 			return evaluate(e, s);
 	}

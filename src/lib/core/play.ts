@@ -15,6 +15,10 @@ export interface WalkResult {
 	current: NodeDef | null;
 	/** 終了時にたどり着いた判定。判定以外で終わったときは null */
 	outcome: NodeDef | null;
+	/** グラフの変数の現在値 */
+	vars: Record<string, number>;
+	/** 割り込みが起きたら、その割り込みノードのid */
+	interruptedBy: string | null;
 }
 
 /**
@@ -35,12 +39,15 @@ export function walk(
 		answered: [],
 		values: {},
 		current: null,
-		outcome: null
+		outcome: null,
+		vars: Object.fromEntries(schema.vars.map((v) => [v.name, v.default])),
+		interruptedBy: null
 	};
+	const interrupts = schema.nodes.filter((n) => n.type === 'interrupt' && n.expr);
 
 	let node = schema.nodes.find((n) => n.type === 'start');
-	// 検証済みのスキーマに閉路は無いが、念のため上限を置く
-	for (let guard = 0; node && guard <= schema.nodes.length; guard++) {
+	// 検証済みのスキーマに閉路は無いが、念のため上限を置く(割り込みで1回跳ぶぶん余裕を持たせる)
+	for (let guard = 0; node && guard <= schema.nodes.length * 2; guard++) {
 		res.visited.push(node.id);
 		if (node.type === 'result') {
 			res.outcome = node;
@@ -54,11 +61,27 @@ export function walk(
 			res.answered.push(node.id);
 			res.values[node.id] = answers[node.id] ?? null;
 		}
+		if (node.type === 'count' && node.var) {
+			res.vars[node.var] = (res.vars[node.var] ?? 0) + (node.by ?? 1);
+			// 変数が変わったら割り込みを YAML の順に調べ、最初に条件を満たしたものへ即座に跳ぶ(1回だけ)
+			if (!res.interruptedBy) {
+				const hit = interrupts.find((n) =>
+					evaluate(n.expr!, { answers: {}, params, nodeIds, vars: res.vars })
+				);
+				if (hit) {
+					res.interruptedBy = hit.id;
+					node = hit;
+					continue;
+				}
+			}
+		}
 		const outs = schema.edges.filter((e) => e.from === node!.id);
 		const edge =
 			node.type === 'match'
 				? outs.find(
-						(e) => e.isElse || (e.expr && evaluate(e.expr, { answers: res.values, params, nodeIds }))
+						(e) =>
+							e.isElse ||
+							(e.expr && evaluate(e.expr, { answers: res.values, params, nodeIds, vars: res.vars }))
 					)
 				: outs[0];
 		if (!edge) break;
@@ -116,7 +139,9 @@ export function buildAnswerYaml(
 			schema: schema.id,
 			version: schema.version,
 			params: Object.fromEntries(schema.params.map((p) => [p.name, params[p.name] ?? null])),
+			...(schema.vars.length ? { vars: result.vars } : {}),
 			...(result.outcome ? { result: result.outcome.id } : {}),
+			...(result.interruptedBy ? { interrupted_by: result.interruptedBy } : {}),
 			answered_at: answeredAt.toISOString()
 		}
 	};
