@@ -10,6 +10,9 @@
 	import Settings from '@lucide/svelte/icons/settings';
 	import Sun from '@lucide/svelte/icons/sun';
 	import { setTheme, theme, type ThemeMode } from '#lib/theme.svelte.ts';
+	import { marked } from 'marked';
+	// 使い方は docs/guide.md に書き、GitHub でもこの画面でも同じものを読めるようにしている
+	import guide from '../../../docs/guide.md?raw';
 
 	let { page, onclose }: { page: 'settings' | 'docs'; onclose: () => void } = $props();
 
@@ -18,6 +21,14 @@
 		{ mode: 'dark', label: 'ダーク', icon: Moon },
 		{ mode: 'system', label: 'OS に合わせる', icon: Monitor }
 	];
+
+	// 自分で書いた .md なので、HTML として表示してよい
+	const guideHtml = marked.parse(guide, { async: false });
+	/** 目次。見出し(##)の順番で、表示した h2 と対応させる */
+	const toc = [...guide.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+	let doc = $state<HTMLElement>();
+	const jump = (i: number) =>
+		doc?.querySelectorAll('h2')[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
@@ -27,7 +38,7 @@
 		<button class="btn ghost" onclick={onclose}><ArrowLeft size={15} />エディタに戻る</button>
 	</div>
 
-	<div class="body">
+	<div class="body" class:wide={page === 'docs'}>
 		{#if page === 'settings'}
 			<h1><Settings size={20} />設定</h1>
 
@@ -48,10 +59,17 @@
 				</div>
 			</section>
 		{:else}
-			<h1><BookOpen size={20} />ドキュメント</h1>
-			<section class="card">
-				<p class="soon">準備中です。</p>
-			</section>
+			<div class="docs">
+				<nav class="toc" aria-label="目次">
+					<p class="toc-title"><BookOpen size={14} />目次</p>
+					{#each toc as title, i (i)}
+						<button onclick={() => jump(i)}>{title}</button>
+					{/each}
+				</nav>
+				<article class="card doc" bind:this={doc}>
+					{@html guideHtml}
+				</article>
+			</div>
 		{/if}
 	</div>
 </div>
@@ -145,9 +163,123 @@
 		font-weight: 600;
 		box-shadow: var(--shadow-sm);
 	}
-	.soon {
-		margin: 0;
+
+	/* ---------------- ドキュメント */
+	.body.wide {
+		width: min(1040px, 100% - 32px);
+	}
+	.docs {
+		display: grid;
+		grid-template-columns: 200px minmax(0, 1fr);
+		gap: 24px;
+		align-items: start;
+	}
+	.toc {
+		position: sticky;
+		top: 16px;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+	.toc-title {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0 0 6px;
+		color: var(--muted);
+		font-size: 12px;
+		font-weight: 600;
+	}
+	.toc button {
+		padding: 5px 10px;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: none;
 		color: var(--text-2);
+		text-align: left;
+		cursor: pointer;
+	}
+	.toc button:hover {
+		background: var(--accent-softer);
+		color: var(--accent);
+	}
+	@media (max-width: 760px) {
+		.docs {
+			grid-template-columns: 1fr;
+		}
+		.toc {
+			position: static;
+		}
+	}
+
+	.doc {
+		padding: 8px 32px 32px;
 		font-size: 14px;
+		line-height: 1.8;
+	}
+	.doc :global(h1) {
+		margin: 20px 0 8px;
+		font-size: 24px;
+	}
+	.doc :global(h2) {
+		margin: 40px 0 12px;
+		padding-bottom: 6px;
+		border-bottom: 1px solid var(--line);
+		font-size: 18px;
+		scroll-margin-top: 16px;
+	}
+	.doc :global(h3) {
+		margin: 28px 0 8px;
+		font-size: 15px;
+	}
+	.doc :global(p),
+	.doc :global(ul),
+	.doc :global(ol) {
+		margin: 0 0 12px;
+	}
+	.doc :global(li) {
+		margin: 3px 0;
+	}
+	.doc :global(code) {
+		padding: 1px 5px;
+		border-radius: 4px;
+		background: var(--surface-2);
+		color: var(--hl-key);
+		font-size: 0.88em;
+	}
+	.doc :global(pre) {
+		margin: 0 0 16px;
+		padding: 12px 16px;
+		overflow: auto;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface-2);
+		line-height: 1.6;
+	}
+	.doc :global(pre code) {
+		padding: 0;
+		background: none;
+		color: var(--text);
+		font-size: 12.5px;
+	}
+	.doc :global(table) {
+		width: 100%;
+		margin: 0 0 16px;
+		border-collapse: collapse;
+		font-size: 13px;
+	}
+	.doc :global(th),
+	.doc :global(td) {
+		padding: 7px 10px;
+		border: 1px solid var(--line);
+		text-align: left;
+		vertical-align: top;
+	}
+	.doc :global(th) {
+		background: var(--surface-2);
+		font-weight: 600;
+	}
+	.doc :global(strong) {
+		color: var(--text);
 	}
 </style>

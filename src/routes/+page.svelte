@@ -241,7 +241,7 @@
 	bind:innerWidth={innerW}
 	onkeydown={(e) => {
 		if (e.key === 'Escape') {
-			if (showMenu) showMenu = false;
+			if (showMenu || showTemplates || showPrompt) showMenu = showTemplates = showPrompt = false;
 			else if (spotlight && !appPage) spotlight = null;
 		}
 		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
