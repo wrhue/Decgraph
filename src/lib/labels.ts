@@ -1,4 +1,5 @@
 // 画面に出す日本語の名前とアイコン
+import BadgeCheck from '@lucide/svelte/icons/badge-check';
 import CalendarDays from '@lucide/svelte/icons/calendar-days';
 import CircleDot from '@lucide/svelte/icons/circle-dot';
 import Flag from '@lucide/svelte/icons/flag';
@@ -40,6 +41,7 @@ const ANSWER_ICON: Record<AnswerType, Icon> = {
 export function nodeKind(node: NodeDef): { label: string; icon: Icon } {
 	if (node.type === 'start') return { label: '開始', icon: Flag };
 	if (node.type === 'match') return { label: '分岐', icon: Split };
+	if (node.type === 'result') return { label: '判定', icon: BadgeCheck };
 	const a = node.answer ?? 'text';
 	return { label: ANSWER_LABEL[a], icon: ANSWER_ICON[a] };
 }

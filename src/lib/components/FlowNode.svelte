@@ -91,7 +91,7 @@
 				{b.name}
 			</span>
 		{/each}
-	{:else}
+	{:else if node.type !== 'result'}
 		<Handle type="source" position={Position.Bottom} isConnectable={false} />
 	{/if}
 </div>
@@ -171,6 +171,34 @@
 		border-radius: 50%;
 		background: var(--ok-soft);
 		color: var(--ok);
+	}
+
+	/* 判定: 緑の帯付き。行き止まりなので下にソケットは無い */
+	.node.result {
+		border-color: #bfe5cc;
+		border-left: 4px solid var(--ok);
+		background: #f6fcf8;
+	}
+	.node.result .icon {
+		background: var(--ok);
+		color: #fff;
+	}
+	.node.result .kind {
+		color: var(--ok);
+		font-weight: 600;
+	}
+	.node.result .label {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.node.result.current,
+	.node.result.visited {
+		border-color: var(--ok);
+		background: var(--ok-soft);
+		box-shadow: 0 0 0 4px rgb(22 163 74 / 0.2);
+	}
+	.node.result.visited .icon {
+		background: var(--ok);
 	}
 
 	/* 分岐: 六角形、琥珀色。枠と背景は SVG で描く */

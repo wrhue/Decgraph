@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Download from '@lucide/svelte/icons/download';
@@ -8,7 +9,7 @@
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { buildAnswerYaml, initialParams, type WalkResult } from '#lib/core/play.ts';
-	import type { Problem, Schema, Value } from '#lib/core/types.ts';
+	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import QuestionForm from './QuestionForm.svelte';
 
 	let {
@@ -58,8 +59,15 @@
 	const answerYaml = $derived(
 		schema && result && !result.current ? buildAnswerYaml(schema, params, result, new Date()) : ''
 	);
-	const show = (v: Value) =>
-		v === null ? '(未回答)' : v === true ? 'はい' : v === false ? 'いいえ' : Array.isArray(v) ? v.join('、') : String(v);
+	/** 回答を画面用の日本語にする。選択肢は value ではなく label を出す */
+	function show(id: string, v: Value): string {
+		if (v === null) return '(未回答)';
+		if (v === true) return 'はい';
+		if (v === false) return 'いいえ';
+		const options = byId.get(id)?.options ?? [];
+		const label = (x: Scalar) => options.find((o) => o.value === x)?.label ?? String(x);
+		return Array.isArray(v) ? v.map(label).join('、') : label(v);
+	}
 </script>
 
 <div class="pane">
@@ -137,11 +145,21 @@
 						{/key}
 					</div>
 				{:else}
-					<div class="done">
-						<span class="badge ok"><CircleCheck size={24} /></span>
-						<h3>おつかれさまでした</h3>
-						<p class="hint">すべての質問に回答しました。回答はYAMLとして保存できます。</p>
-					</div>
+					{#if result.outcome}
+						<div class="outcome">
+							<span class="eyebrow"><BadgeCheck size={15} />判定結果</span>
+							<h3>{result.outcome.label}</h3>
+							{#if result.outcome.description}<p>{result.outcome.description}</p>{/if}
+							<code class="outcome-id">{result.outcome.id}</code>
+						</div>
+						<h4 class="section-title yaml-title">回答YAML</h4>
+					{:else}
+						<div class="done">
+							<span class="badge ok"><CircleCheck size={24} /></span>
+							<h3>おつかれさまでした</h3>
+							<p class="hint">すべての質問に回答しました。回答はYAMLとして保存できます。</p>
+						</div>
+					{/if}
 					<div class="card">
 						<pre class="yaml">{answerYaml}</pre>
 						<div class="actions">
@@ -162,7 +180,7 @@
 									<span class="dot"><CircleCheck size={15} /></span>
 									<span class="qa">
 										<span class="q">{byId.get(id)?.label ?? id}</span>
-										<span class="a">{show(result.values[id])}</span>
+										<span class="a">{show(id, result.values[id])}</span>
 									</span>
 									<span class="edit"><Pencil size={13} /></span>
 								</button>
@@ -277,6 +295,40 @@
 		color: var(--accent);
 		font-size: 11.5px;
 		font-weight: 600;
+	}
+	.outcome {
+		margin-bottom: 18px;
+		padding: 20px;
+		border: 1px solid #bfe5cc;
+		border-radius: 12px;
+		background: linear-gradient(180deg, #f2fbf5, #fff);
+		box-shadow: var(--shadow-sm);
+	}
+	.eyebrow {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		color: var(--ok);
+		font-size: 12px;
+		font-weight: 600;
+	}
+	.outcome h3 {
+		margin-top: 6px;
+		font-size: 21px;
+	}
+	.outcome p {
+		margin: 8px 0 0;
+		color: var(--text-2);
+		line-height: 1.7;
+	}
+	.outcome-id {
+		display: inline-block;
+		margin-top: 10px;
+		color: var(--muted);
+		font-size: 11px;
+	}
+	.yaml-title {
+		margin: 0 0 8px;
 	}
 	.yaml {
 		margin: 0 0 14px;

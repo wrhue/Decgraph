@@ -6,6 +6,9 @@ Decgraph は、質問リストを DAG(有向非巡回グラフ)として定義�
 
 以下の仕様を厳密に守り、**YAMLのコードブロック1つだけ**を出力してください。
 
+**回答者の目に触れる文(`title`、`label`、`description`、選択肢の `label`、パラメーターの `label`)はすべて日本語で書いてください。**
+`id`、選択肢の `value`、条件式は英小文字の snake_case のままにします。
+
 ## 全体の形
 
 ```yaml
@@ -49,11 +52,12 @@ edges:
 
 - すべてのノードは `id` と `type` を持つ。`id` は英小文字で始まる snake_case で、グラフ内で一意。人間が読んで意味のわかる名前にする。
 - `true` `false` `else` `contains` `and` `or` `not` は `id` に使えない。
-- `type` は次の3種類。
+- `type` は次の4種類。
   - `start`: 開始点。**必ず1つだけ**置く。入ってくる線は持てない。
   - `question`: 設問。回答は `id` をキーにして記録される(例: `age: 34`)。
   - `match`: 分岐。自分では何も質問せず、出ていく線の `when` で行き先を決める。
-- 終了ノードは無い。出ていく線の無いノードに着いたら終了。
+  - `result`: 判定結果。たどり着いたら `label`(判定の名前)と `description`(説明)を表示して終了する。出ていく線は持てない。判定・診断・おすすめなど「結論」があるスキーマでは、すべての道の終わりに置く。
+- 出ていく線の無い `question` に着いても終了する(判定を出さないアンケートならこれでよい)。
 - `pos: [x, y]` でエディタ上の位置を指定できるが、**書かなくてよい**(自動で上から下に並ぶ)。
 
 ### question の項目
@@ -62,8 +66,18 @@ edges:
 | --- | --- |
 | `label` | 質問文 |
 | `answer` | `text` / `number` / `boolean` / `select` / `multi_select` / `date` |
-| `options` | `select` と `multi_select` で必須。`[a, b]` または `[{ value: a, label: 表示名 }]` |
+| `options` | `select` と `multi_select` で必須。`[{ value: music, label: 音楽 }]` の形で、`label` は日本語にする |
 | `required` | 省略時 `true`。任意回答にするなら `false` |
+| `description` | 省略可。質問の下に出す補足説明 |
+
+### result の項目
+
+| 項目 | 内容 |
+| --- | --- |
+| `label` | 必須。判定の名前(例: `Pro ライセンス`) |
+| `description` | 省略可。判定の説明 |
+
+たどり着いた判定の `id` は、回答YAMLの `_meta.result` に記録される。
 
 回答の値は、`text` が文字列、`number` が数値、`boolean` が `true`/`false`、`select` が選んだ `value`、
 `multi_select` が `value` の配列、`date` が `YYYY-MM-DD` の文字列。未回答は null。
@@ -113,6 +127,7 @@ edges:
 4. 条件式が参照しているのは、上流の `question` か `::パラメーター` だけ。
 5. `id` と `version` の文字種が仕様どおり。
 6. 閉路が無く、すべてのノードに `start` からたどり着ける。
+7. 判定のあるスキーマなら、すべての道が `result` で終わっている。`result` から線を出していない。
 
 ## 依頼内容
 

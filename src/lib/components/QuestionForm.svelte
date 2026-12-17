@@ -47,6 +47,7 @@
 
 <form onsubmit={submit}>
 	<label class="question" for="answer">{node.label ?? node.id}</label>
+	{#if node.description}<p class="desc">{node.description}</p>{/if}
 	<div class="meta">
 		{#if node.required}<span class="req">必須</span>{:else}<span>任意</span>{/if}
 		{#if node.answer === 'multi_select'}<span>いくつでも選べます</span>{/if}
@@ -95,6 +96,12 @@
 		font-weight: 700;
 		line-height: 1.45;
 		text-wrap: pretty;
+	}
+	.desc {
+		margin: 6px 0 0;
+		color: var(--text-2);
+		font-size: 13px;
+		line-height: 1.6;
 	}
 	.meta {
 		display: flex;

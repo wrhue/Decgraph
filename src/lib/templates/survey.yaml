@@ -27,7 +27,11 @@ nodes:
     type: question
     label: 趣味を選んでください(複数可)
     answer: multi_select
-    options: [music, sports, reading, games]
+    options:
+      - { value: music, label: 音楽 }
+      - { value: sports, label: スポーツ }
+      - { value: reading, label: 読書 }
+      - { value: games, label: ゲーム }
     required: false
   - id: hobby_gate
     type: match
@@ -41,7 +45,7 @@ nodes:
     answer: select
     options:
       - { value: free, label: 無料プラン }
-      - { value: pro, label: Proプラン }
+      - { value: pro, label: プロプラン }
   - id: plan_gate
     type: match
   - id: start_date

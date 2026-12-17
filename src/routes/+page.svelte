@@ -2,6 +2,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import FileCode from '@lucide/svelte/icons/file-code';
+	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Save from '@lucide/svelte/icons/save';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
@@ -25,12 +26,14 @@
 		updateParam
 	} from '#lib/core/yaml-edit.ts';
 	import { openYaml, saveYamlAs, writeYaml } from '#lib/file.ts';
-	import sample from '#lib/sample.yaml?raw';
+	import { TEMPLATES, type Template } from '#lib/templates/index.ts';
 
 	// --- スキーマ(YAMLテキストが唯一の正)
-	let yamlText = $state(sample);
-	let savedText = $state(sample);
+	let yamlText = $state(TEMPLATES[0].yaml);
+	let savedText = $state(TEMPLATES[0].yaml);
 	let file = $state.raw<{ name: string; handle: FileSystemFileHandle | null } | null>(null);
+	let templateName = $state(TEMPLATES[0].name);
+	let showTemplates = $state(false);
 	const dirty = $derived(yamlText !== savedText);
 
 	const parsed = $derived(parseSchema(yamlText));
@@ -83,6 +86,15 @@
 			restart();
 		});
 
+	function useTemplate(t: Template) {
+		showTemplates = false;
+		if (dirty && !confirm('保存していない変更があります。破棄してテンプレートを開きますか?')) return;
+		yamlText = savedText = t.yaml;
+		file = null;
+		templateName = t.name;
+		restart();
+	}
+
 	const saveAs = () =>
 		guard(async () => {
 			const saved = await saveYamlAs(yamlText, file?.name ?? `${schema?.id || 'schema'}.yaml`);
@@ -134,13 +146,35 @@
 			<h1>Decgraph</h1>
 		</div>
 		<span class="divider"></span>
-		<span class="file">{file?.name ?? 'サンプル'}</span>
+		<span class="file">{file?.name ?? `テンプレート: ${templateName}`}</span>
 		<span class="state" class:dirty>
 			<i></i>{dirty ? '未保存の変更があります' : file ? '保存済み' : '未保存'}
 		</span>
 
 		<span class="notice" role="status">{notice}</span>
 
+		<div class="menu-wrap">
+			<button
+				class="btn ghost"
+				aria-expanded={showTemplates}
+				aria-haspopup="menu"
+				onclick={() => (showTemplates = !showTemplates)}
+			>
+				<LayoutTemplate size={15} />テンプレート
+			</button>
+			{#if showTemplates}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div class="menu-backdrop" onclick={() => (showTemplates = false)}></div>
+				<div class="menu" role="menu">
+					{#each TEMPLATES as t (t.id)}
+						<button role="menuitem" onclick={() => useTemplate(t)}>
+							<strong>{t.name}</strong>
+							<span>{t.description}</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
+		</div>
 		<button class="btn ghost" onclick={open}><FolderOpen size={15} />開く</button>
 		<button class="btn ghost" onclick={save} disabled={!dirty && !!file} title="Ctrl+S">
 			<Save size={15} />保存
@@ -349,6 +383,49 @@
 		color: var(--ok);
 		font-size: 12px;
 		text-align: right;
+	}
+	.menu-wrap {
+		position: relative;
+	}
+	.menu-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 10;
+	}
+	.menu {
+		position: absolute;
+		top: calc(100% + 6px);
+		right: 0;
+		z-index: 11;
+		width: 320px;
+		padding: 6px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--surface);
+		box-shadow: var(--shadow);
+	}
+	.menu button {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		width: 100%;
+		padding: 9px 10px;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: none;
+		text-align: left;
+		cursor: pointer;
+	}
+	.menu button:hover {
+		background: var(--accent-softer);
+	}
+	.menu strong {
+		font-size: 13px;
+	}
+	.menu span {
+		color: var(--muted);
+		font-size: 11.5px;
+		line-height: 1.5;
 	}
 	header .btn.soft {
 		margin-left: 6px;

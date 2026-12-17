@@ -27,7 +27,12 @@ npm run dev
 ## スキーマと回答の形式
 
 スキーマYAMLの仕様は [src/lib/ai-prompt.md](src/lib/ai-prompt.md) にまとめてあります(AIに渡すプロンプトと同じもの)。
-サンプルは [src/lib/sample.yaml](src/lib/sample.yaml)。
+テンプレートは [src/lib/templates/](src/lib/templates/) にあり、ヘッダーの「テンプレート」から開けます。
+
+- [license.yaml](src/lib/templates/license.yaml): 架空ソフトのライセンス判定(起動時に開く)。法人の人数、NPO の種類、教育機関の用途などで分岐し、19 種類の判定に行き着く
+- [survey.yaml](src/lib/templates/survey.yaml): 年齢や趣味で分岐する小さなアンケート
+
+判定(`result`)ノードにたどり着くと、回答画面に判定結果が表示され、回答YAMLの `_meta.result` にその id が入ります。
 
 回答YAMLは、設問の `id` をキーにしたフラットな形に `_meta` が付きます。通らなかった経路の設問は含まれません。
 

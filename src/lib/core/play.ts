@@ -13,6 +13,8 @@ export interface WalkResult {
 	values: Record<string, Value>;
 	/** 出題中の設問。null なら終了 */
 	current: NodeDef | null;
+	/** 終了時にたどり着いた判定。判定以外で終わったときは null */
+	outcome: NodeDef | null;
 }
 
 /**
@@ -27,12 +29,23 @@ export function walk(
 ): WalkResult {
 	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
 	const nodeIds = new Set(byId.keys());
-	const res: WalkResult = { visited: [], takenEdges: [], answered: [], values: {}, current: null };
+	const res: WalkResult = {
+		visited: [],
+		takenEdges: [],
+		answered: [],
+		values: {},
+		current: null,
+		outcome: null
+	};
 
 	let node = schema.nodes.find((n) => n.type === 'start');
 	// 検証済みのスキーマに閉路は無いが、念のため上限を置く
 	for (let guard = 0; node && guard <= schema.nodes.length; guard++) {
 		res.visited.push(node.id);
+		if (node.type === 'result') {
+			res.outcome = node;
+			return res;
+		}
 		if (node.type === 'question') {
 			if (res.answered.length >= step) {
 				res.current = node;
@@ -103,6 +116,7 @@ export function buildAnswerYaml(
 			schema: schema.id,
 			version: schema.version,
 			params: Object.fromEntries(schema.params.map((p) => [p.name, params[p.name] ?? null])),
+			...(result.outcome ? { result: result.outcome.id } : {}),
 			answered_at: answeredAt.toISOString()
 		}
 	};

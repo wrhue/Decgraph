@@ -1,6 +1,6 @@
 export type AnswerType = 'text' | 'number' | 'boolean' | 'select' | 'multi_select' | 'date';
 export type ParamType = 'text' | 'number' | 'boolean';
-export type NodeType = 'start' | 'question' | 'match';
+export type NodeType = 'start' | 'question' | 'match' | 'result';
 
 export type Scalar = string | number | boolean;
 /** 回答・パラメーターの値。null は未回答。 */
@@ -22,6 +22,8 @@ export interface NodeDef {
 	id: string;
 	type: NodeType;
 	label?: string;
+	/** 補足説明。question では質問の下に、result では判定の説明として出す */
+	description?: string;
 	/** question のみ */
 	answer?: AnswerType;
 	/** select / multi_select のみ */

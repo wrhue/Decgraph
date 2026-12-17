@@ -164,13 +164,14 @@ export function parseSchema(text: string): ParseResult {
 		if (RESERVED.has(nid)) return err(`「${nid}」は予約語なので id に使えません`);
 		if (byId.has(nid)) return err(`id「${nid}」が重複しています`, { node: nid });
 		const type = n.type;
-		if (type !== 'start' && type !== 'question' && type !== 'match') {
-			return err(`「${nid}」の type は start / question / match のいずれかです`);
+		if (type !== 'start' && type !== 'question' && type !== 'match' && type !== 'result') {
+			return err(`「${nid}」の type は start / question / match / result のいずれかです`);
 		}
 		const node: NodeDef = {
 			id: nid,
 			type,
 			label: typeof n.label === 'string' ? n.label : undefined,
+			description: typeof n.description === 'string' ? n.description : undefined,
 			required: n.required !== false
 		};
 		if (n.pos !== undefined) {
@@ -180,6 +181,9 @@ export function parseSchema(text: string): ParseResult {
 			} else {
 				err(`「${nid}」の pos は [x, y] の数値2つで指定してください`, { node: nid });
 			}
+		}
+		if (type === 'result' && !node.label) {
+			err(`判定「${nid}」には label(判定の名前)が必要です`, { node: nid });
 		}
 		if (type === 'question') {
 			node.answer = n.answer as AnswerType;
@@ -265,7 +269,9 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 
 	for (const n of schema.nodes) {
 		const outs = outEdges(schema, n.id);
-		if (n.type !== 'match' && outs.length > 1) {
+		if (n.type === 'result' && outs.length > 0) {
+			err(`判定「${n.id}」から線は出せません。判定に着いたら終了します`, { node: n.id });
+		} else if (n.type !== 'match' && outs.length > 1) {
 			err(`「${n.id}」から線が${outs.length}本出ています。分岐できるのは match だけです`, { node: n.id });
 		}
 		if (n.type === 'match') {
@@ -289,6 +295,15 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 	}
 	if (starts.length !== 1) return;
 	const start = starts[0].id;
+
+	// 判定を使うスキーマでは、判定に着かずに終わる道は書き忘れの可能性が高い
+	if (schema.nodes.some((n) => n.type === 'result')) {
+		for (const n of schema.nodes) {
+			if (n.type !== 'result' && outEdges(schema, n.id).length === 0) {
+				warn(`「${n.id}」の先に線がないため、判定を出さずに終了します`, { node: n.id });
+			}
+		}
+	}
 
 	const fromStart = reachable(schema, start);
 	for (const n of schema.nodes) {

@@ -1,0 +1,289 @@
+# Kumo Studio(架空のソフトウェア)ライセンス判定
+#
+# 実在の製品・規約とは関係ありません。わざと込み入った条件にしてあります。
+# - 任意団体の NPO と、独立行政法人は「法人」と同じ扱い(従業員数の質問へ合流)
+# - 有給職員 50 人以上の NPO と、企業との共同研究は「商用」扱い(再配布の質問へ合流)
+# - 大企業と中小企業の境目は、グラフパラメーター seat_threshold で変えられる
+id: kumo_license
+version: 2026.12
+title: Kumo Studio ライセンス判定(架空)
+strict: false
+
+params:
+  region:
+    type: text
+    default: JP
+    label: 販売地域(JP / US / EU)
+  campaign:
+    type: boolean
+    default: false
+    label: 乗り換えキャンペーン期間中
+  seat_threshold:
+    type: number
+    default: 250
+    label: 大企業とみなす従業員数
+
+nodes:
+  - id: start
+    type: start
+
+  # ---------------------------------------------------------------- 利用者の種類
+  - id: usage_type
+    type: question
+    label: どのような立場で Kumo Studio を使いますか?
+    answer: select
+    options:
+      - { value: personal, label: 個人 }
+      - { value: company, label: 企業・法人 }
+      - { value: npo, label: NPO・非営利団体 }
+      - { value: education, label: 学校・教育機関 }
+      - { value: government, label: 官公庁・自治体 }
+  - id: usage_gate
+    type: match
+
+  # ---------------------------------------------------------------- 個人
+  - id: personal_commercial
+    type: question
+    label: 収入を得る目的で使いますか?
+    description: 受託制作、販売する作品の制作、広告収入のある配信などを含みます。
+    answer: boolean
+  - id: personal_gate
+    type: match
+  - id: personal_revenue
+    type: question
+    label: Kumo Studio を使った仕事の年間売上はいくらですか?(万円)
+    answer: number
+  - id: revenue_gate
+    type: match
+
+  # ---------------------------------------------------------------- 企業・法人
+  - id: employees
+    type: question
+    label: 従業員は何人いますか?
+    description: パート・アルバイト・派遣を含みます。グループ会社は含みません。
+    answer: number
+  - id: employee_gate
+    type: match
+  - id: founded_years
+    type: question
+    label: 設立から何年たっていますか?
+    answer: number
+  - id: startup_gate
+    type: match
+  - id: affiliates
+    type: question
+    label: グループ会社や子会社でも使いますか?
+    answer: boolean
+  - id: redistribute
+    type: question
+    label: 自社の製品やサービスに組み込んで、第三者に配布しますか?
+    description: SaaS として社外の人に機能を提供する場合も「はい」です。
+    answer: boolean
+  - id: redistribute_gate
+    type: match
+  - id: deployment
+    type: question
+    label: どこで動かしますか?
+    answer: select
+    options:
+      - { value: cloud, label: Kumo のクラウド }
+      - { value: onprem, label: 自社サーバー(オンプレミス) }
+      - { value: hybrid, label: 両方 }
+  - id: deployment_gate
+    type: match
+
+  # ---------------------------------------------------------------- NPO
+  - id: npo_type
+    type: question
+    label: 団体の種類を教えてください
+    answer: select
+    options:
+      - { value: certified, label: 認定 NPO 法人・特例認定 NPO 法人 }
+      - { value: general, label: 一般の NPO 法人 }
+      - { value: voluntary, label: 法人格のない任意団体・ボランティア団体 }
+  - id: npo_gate
+    type: match
+  - id: npo_staff
+    type: question
+    label: 有給の職員は何人いますか?
+    answer: number
+  - id: npo_staff_gate
+    type: match
+
+  # ---------------------------------------------------------------- 教育機関
+  - id: edu_purpose
+    type: question
+    label: 主な用途はどれですか?
+    answer: select
+    options:
+      - { value: class, label: 授業・演習 }
+      - { value: research, label: 研究 }
+      - { value: admin, label: 事務・学校運営 }
+  - id: edu_gate
+    type: match
+  - id: students
+    type: question
+    label: 使う学生は何人ですか?
+    answer: number
+  - id: students_gate
+    type: match
+  - id: joint_research
+    type: question
+    label: 企業との共同研究や受託研究で使いますか?
+    answer: boolean
+  - id: research_gate
+    type: match
+
+  # ---------------------------------------------------------------- 官公庁
+  - id: gov_level
+    type: question
+    label: 機関の種類を教えてください
+    answer: select
+    options:
+      - { value: national, label: 国の機関 }
+      - { value: local, label: 地方自治体 }
+      - { value: agency, label: 独立行政法人・公社など }
+  - id: gov_gate
+    type: match
+
+  # ---------------------------------------------------------------- 判定
+  - id: r_personal_free
+    type: result
+    label: パーソナル(無料)
+    description: 個人の趣味・学習目的なら無料で使えます。
+  - id: r_indie
+    type: result
+    label: インディーライセンス
+    description: 年間売上 1,000 万円未満の個人事業者向け。年額 12,000 円。
+  - id: r_pro
+    type: result
+    label: プロライセンス
+    description: 個人でも売上が 1,000 万円以上なら プロライセンスが必要です。年額 48,000 円。
+  - id: r_startup
+    type: result
+    label: スタートアップ支援プログラム
+    description: 設立 3 年以内・10 人未満の企業は、設立 3 年目の末まで ビジネスライセンス相当を無料で使えます。
+  - id: r_oem
+    type: result
+    label: 組み込み・再配布契約(個別見積)
+    description: 再配布や SaaS への組み込みは通常のライセンスでは認められていません。営業窓口へご相談ください。
+  - id: r_small_business
+    type: result
+    label: スモールビジネスライセンス
+    description: 10 人未満の企業向け。1 ユーザーあたり年額 30,000 円。
+  - id: r_enterprise_group
+    type: result
+    label: グループ一括ライセンス
+    description: グループ会社をまとめて契約します。子会社ごとの契約は不要です。
+  - id: r_enterprise
+    type: result
+    label: エンタープライズライセンス
+    description: 大企業向けの全社契約。従業員数に応じた年額。
+  - id: r_business_onprem
+    type: result
+    label: ビジネスライセンス(オンプレミス版)
+    description: 自社サーバーで動かす場合は、クラウド版と別のライセンスが必要です。
+  - id: r_business_campaign
+    type: result
+    label: ビジネスライセンス(乗り換え価格)
+    description: キャンペーン期間中は初年度 40% 引きで契約できます。
+  - id: r_business_cloud
+    type: result
+    label: ビジネスライセンス(クラウド版)
+    description: 1 ユーザーあたり年額 54,000 円。
+  - id: r_npo_free
+    type: result
+    label: 非営利団体向け無償ライセンス
+    description: 認定 NPO 法人で有給職員 50 人未満なら無料です。年に 1 度、認定状況の確認があります。
+  - id: r_npo_discount
+    type: result
+    label: 非営利団体向け割引ライセンス
+    description: ビジネスライセンスの 70% 引き。法人登記の写しが必要です。
+  - id: r_edu_free
+    type: result
+    label: 教育機関向け無償ライセンス
+    description: 学生 500 人以下の授業利用は無料です。
+  - id: r_edu_campus
+    type: result
+    label: キャンパスライセンス
+    description: 学生 500 人を超える場合は、キャンパス単位の契約になります。
+  - id: r_academic
+    type: result
+    label: 学術研究ライセンス
+    description: 学術研究目的に限り、プロライセンス相当を 90% 引きで使えます。成果の商用化には別途契約が必要です。
+  - id: r_edu_admin
+    type: result
+    label: 教育機関 事務用ライセンス
+    description: 事務・運営での利用は教育割引の対象外ですが、ビジネスライセンスの 30% 引きで契約できます。
+  - id: r_gov
+    type: result
+    label: 公共機関ライセンス
+    description: 国・自治体向けの専用契約。入札・随意契約の書類を用意しています。
+  - id: r_gov_overseas
+    type: result
+    label: 海外の公共機関(各地域の代理店)
+    description: 日本以外の公共機関は、地域の販売代理店との契約になります。
+
+edges:
+  - { from: start, to: usage_type }
+  - { from: usage_type, to: usage_gate }
+  - { from: usage_gate, to: personal_commercial, when: 'usage_type == "personal"' }
+  - { from: usage_gate, to: employees, when: 'usage_type == "company"' }
+  - { from: usage_gate, to: npo_type, when: 'usage_type == "npo"' }
+  - { from: usage_gate, to: edu_purpose, when: 'usage_type == "education"' }
+  - { from: usage_gate, to: gov_level, when: else }
+
+  # 個人
+  - { from: personal_commercial, to: personal_gate }
+  - { from: personal_gate, to: personal_revenue, when: 'personal_commercial' }
+  - { from: personal_gate, to: r_personal_free, when: else }
+  - { from: personal_revenue, to: revenue_gate }
+  - { from: revenue_gate, to: r_indie, when: 'personal_revenue < 1000' }
+  - { from: revenue_gate, to: r_pro, when: else }
+
+  # 企業・法人
+  - { from: employees, to: employee_gate }
+  - { from: employee_gate, to: founded_years, when: 'employees < 10' }
+  - { from: employee_gate, to: redistribute, when: 'employees < ::seat_threshold' }
+  - { from: employee_gate, to: affiliates, when: else }
+  - { from: founded_years, to: startup_gate }
+  - { from: startup_gate, to: r_startup, when: 'founded_years <= 3 && ::region == "JP"' }
+  - { from: startup_gate, to: redistribute, when: else }
+  - { from: affiliates, to: redistribute }
+  - { from: redistribute, to: redistribute_gate }
+  - { from: redistribute_gate, to: r_oem, when: 'redistribute' }
+  - { from: redistribute_gate, to: r_small_business, when: 'employees < 10' }
+  - { from: redistribute_gate, to: r_enterprise_group, when: 'affiliates' }
+  - { from: redistribute_gate, to: r_enterprise, when: 'employees >= ::seat_threshold' }
+  - { from: redistribute_gate, to: deployment, when: else }
+  - { from: deployment, to: deployment_gate }
+  - { from: deployment_gate, to: r_business_onprem, when: 'deployment != "cloud"' }
+  - { from: deployment_gate, to: r_business_campaign, when: '::campaign' }
+  - { from: deployment_gate, to: r_business_cloud, when: else }
+
+  # NPO(任意団体は法人扱い、大きな NPO は商用扱い)
+  - { from: npo_type, to: npo_gate }
+  - { from: npo_gate, to: employees, when: 'npo_type == "voluntary"' }
+  - { from: npo_gate, to: npo_staff, when: else }
+  - { from: npo_staff, to: npo_staff_gate }
+  - { from: npo_staff_gate, to: r_npo_free, when: 'npo_type == "certified" && npo_staff < 50' }
+  - { from: npo_staff_gate, to: r_npo_discount, when: 'npo_staff < 50' }
+  - { from: npo_staff_gate, to: redistribute, when: else }
+
+  # 教育機関(共同研究は商用扱い)
+  - { from: edu_purpose, to: edu_gate }
+  - { from: edu_gate, to: students, when: 'edu_purpose == "class"' }
+  - { from: edu_gate, to: joint_research, when: 'edu_purpose == "research"' }
+  - { from: edu_gate, to: r_edu_admin, when: else }
+  - { from: students, to: students_gate }
+  - { from: students_gate, to: r_edu_free, when: 'students <= 500' }
+  - { from: students_gate, to: r_edu_campus, when: else }
+  - { from: joint_research, to: research_gate }
+  - { from: research_gate, to: redistribute, when: 'joint_research' }
+  - { from: research_gate, to: r_academic, when: else }
+
+  # 官公庁(独立行政法人は法人扱い)
+  - { from: gov_level, to: gov_gate }
+  - { from: gov_gate, to: r_gov_overseas, when: '::region != "JP"' }
+  - { from: gov_gate, to: employees, when: 'gov_level == "agency"' }
+  - { from: gov_gate, to: r_gov, when: else }

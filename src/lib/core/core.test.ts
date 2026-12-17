@@ -16,7 +16,7 @@ import {
 	updateParam
 } from './yaml-edit';
 
-const sample = readFileSync(new URL('../sample.yaml', import.meta.url), 'utf8');
+const sample = readFileSync(new URL('../templates/survey.yaml', import.meta.url), 'utf8');
 
 const scope = (answers: Record<string, Value>, params: Record<string, Value> = {}): Scope => ({
 	answers,
@@ -360,5 +360,82 @@ describe('パラメーターとグラフ設定のGUI編集', () => {
 		const s = read(text);
 		expect(s.id).toBe('survey');
 		expect(s.edges[10].when).toBe('survey::region == "JP"');
+	});
+});
+
+describe('判定ノードとライセンス判定テンプレート', () => {
+	const licenseText = readFileSync(new URL('../templates/license.yaml', import.meta.url), 'utf8');
+	const s = parseSchema(licenseText).schema!;
+	const JP = { region: 'JP', campaign: false, seat_threshold: 250 };
+	const judge = (answers: Record<string, Value>, params: Record<string, Value> = JP) => {
+		const r = walk(s, params, answers, 100);
+		expect(r.current).toBeNull();
+		return r.outcome?.id;
+	};
+
+	it('問題なく読める。version 2026.12 は書いた通りの文字列', () => {
+		expect(parseSchema(licenseText).problems).toEqual([]);
+		expect(s.version).toBe('2026.12');
+		expect(s.nodes.filter((n) => n.type === 'result')).toHaveLength(19);
+	});
+
+	it('個人', () => {
+		expect(judge({ usage_type: 'personal', personal_commercial: false })).toBe('r_personal_free');
+		expect(judge({ usage_type: 'personal', personal_commercial: true, personal_revenue: 999 })).toBe('r_indie');
+		expect(judge({ usage_type: 'personal', personal_commercial: true, personal_revenue: 1000 })).toBe('r_pro');
+	});
+
+	it('企業: 人数・設立年数・地域・再配布・グループ会社・導入形態', () => {
+		const co = { usage_type: 'company', redistribute: false };
+		expect(judge({ ...co, employees: 5, founded_years: 2 })).toBe('r_startup');
+		expect(judge({ ...co, employees: 5, founded_years: 2 }, { ...JP, region: 'US' })).toBe('r_small_business');
+		expect(judge({ ...co, employees: 5, founded_years: 8 })).toBe('r_small_business');
+		expect(judge({ ...co, employees: 5, founded_years: 8, redistribute: true })).toBe('r_oem');
+		expect(judge({ ...co, employees: 300, affiliates: true })).toBe('r_enterprise_group');
+		expect(judge({ ...co, employees: 300, affiliates: false })).toBe('r_enterprise');
+		expect(judge({ ...co, employees: 100, deployment: 'cloud' })).toBe('r_business_cloud');
+		expect(judge({ ...co, employees: 100, deployment: 'hybrid' })).toBe('r_business_onprem');
+		expect(judge({ ...co, employees: 100, deployment: 'cloud' }, { ...JP, campaign: true })).toBe('r_business_campaign');
+		// 大企業の境目はパラメーターで変わる
+		expect(judge({ ...co, employees: 100, affiliates: false }, { ...JP, seat_threshold: 50 })).toBe('r_enterprise');
+	});
+
+	it('NPO: 任意団体は法人扱い、大きな NPO は商用扱い', () => {
+		expect(judge({ usage_type: 'npo', npo_type: 'certified', npo_staff: 10 })).toBe('r_npo_free');
+		expect(judge({ usage_type: 'npo', npo_type: 'general', npo_staff: 10 })).toBe('r_npo_discount');
+		const big = walk(s, JP, { usage_type: 'npo', npo_type: 'certified', npo_staff: 80, redistribute: false }, 4);
+		expect(big.current?.id).toBe('deployment');
+		const vol = walk(s, JP, { usage_type: 'npo', npo_type: 'voluntary' }, 2);
+		expect(vol.current?.id).toBe('employees');
+		expect(judge({ usage_type: 'npo', npo_type: 'voluntary', employees: 3, founded_years: 1, redistribute: false })).toBe(
+			'r_startup'
+		);
+	});
+
+	it('教育機関と官公庁', () => {
+		expect(judge({ usage_type: 'education', edu_purpose: 'class', students: 500 })).toBe('r_edu_free');
+		expect(judge({ usage_type: 'education', edu_purpose: 'class', students: 501 })).toBe('r_edu_campus');
+		expect(judge({ usage_type: 'education', edu_purpose: 'research', joint_research: false })).toBe('r_academic');
+		expect(judge({ usage_type: 'education', edu_purpose: 'research', joint_research: true, redistribute: true })).toBe(
+			'r_oem'
+		);
+		expect(judge({ usage_type: 'education', edu_purpose: 'admin' })).toBe('r_edu_admin');
+		expect(judge({ usage_type: 'government', gov_level: 'local' })).toBe('r_gov');
+		expect(judge({ usage_type: 'government', gov_level: 'local' }, { ...JP, region: 'EU' })).toBe('r_gov_overseas');
+		expect(walk(s, JP, { usage_type: 'government', gov_level: 'agency' }, 2).current?.id).toBe('employees');
+	});
+
+	it('回答YAMLの _meta に判定が入る', () => {
+		const r = walk(s, JP, { usage_type: 'education', edu_purpose: 'admin' }, 100);
+		const out = parse(buildAnswerYaml(s, JP, r, new Date(0)));
+		expect(out._meta.result).toBe('r_edu_admin');
+		expect(Object.keys(out)).toEqual(['_meta', 'usage_type', 'edu_purpose']);
+	});
+
+	it('判定から線は出せず、判定に着かない終わり方は警告になる', () => {
+		const head = `id: t\nversion: 1\nnodes:\n  - { id: start, type: start }\n  - { id: q, type: question, answer: text }\n  - { id: done, type: result, label: 完了 }\n`;
+		expect(errors(`${head}edges:\n  - { from: start, to: done }\n  - { from: done, to: q }`).join()).toContain('判定「done」から線は出せません');
+		expect(warnings(`${head}edges:\n  - { from: start, to: q }`).join()).toContain('「q」の先に線がないため');
+		expect(errors(head.replace('label: 完了 ', '') + 'edges:\n  - { from: start, to: done }').join()).toContain('label');
 	});
 });
