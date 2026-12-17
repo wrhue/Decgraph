@@ -1,4 +1,6 @@
 <script lang="ts">
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import { untrack } from 'svelte';
 	import { checkAnswer, normalizeAnswer } from '#lib/core/play.ts';
 	import type { NodeDef, Scalar, Value } from '#lib/core/types.ts';
@@ -46,21 +48,22 @@
 <form onsubmit={submit}>
 	<label class="question" for="answer">{node.label ?? node.id}</label>
 	<div class="meta">
-		<code>{node.id}</code>
-		<span>{node.answer}</span>
-		{#if !node.required}<span>任意</span>{/if}
+		{#if node.required}<span class="req">必須</span>{:else}<span>任意</span>{/if}
+		{#if node.answer === 'multi_select'}<span>いくつでも選べます</span>{/if}
 	</div>
 
 	<div class="input">
 		{#if node.answer === 'number'}
 			<!-- svelte-ignore a11y_autofocus -->
-			<input id="answer" type="number" step="any" bind:value={num} autofocus />
+			<input id="answer" class="field" type="number" step="any" bind:value={num} autofocus />
 		{:else if node.answer === 'date'}
 			<!-- svelte-ignore a11y_autofocus -->
-			<input id="answer" type="date" bind:value={text} autofocus />
+			<input id="answer" class="field" type="date" bind:value={text} autofocus />
 		{:else if node.answer === 'boolean'}
-			<label class="option"><input type="radio" bind:group={choice} value={true} /> はい</label>
-			<label class="option"><input type="radio" bind:group={choice} value={false} /> いいえ</label>
+			<div class="yesno">
+				<label class="option"><input type="radio" bind:group={choice} value={true} /> はい</label>
+				<label class="option"><input type="radio" bind:group={choice} value={false} /> いいえ</label>
+			</div>
 		{:else if node.answer === 'select'}
 			{#each node.options ?? [] as o (o.value)}
 				<label class="option"><input type="radio" bind:group={choice} value={o.value} /> {o.label}</label>
@@ -71,15 +74,17 @@
 			{/each}
 		{:else}
 			<!-- svelte-ignore a11y_autofocus -->
-			<input id="answer" type="text" bind:value={text} autofocus />
+			<input id="answer" class="field" type="text" bind:value={text} autofocus />
 		{/if}
 	</div>
 
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 
 	<div class="actions">
-		<button type="button" onclick={onback} disabled={!canBack}>戻る</button>
-		<button type="submit" class="primary">次へ</button>
+		<button type="button" class="btn ghost" onclick={onback} disabled={!canBack}>
+			<ArrowLeft size={15} />戻る
+		</button>
+		<button type="submit" class="btn primary large">次へ<ArrowRight size={16} /></button>
 	</div>
 </form>
 
@@ -87,48 +92,77 @@
 	.question {
 		display: block;
 		font-size: 18px;
-		font-weight: 600;
-		line-height: 1.4;
-		text-wrap: balance;
+		font-weight: 700;
+		line-height: 1.45;
+		text-wrap: pretty;
 	}
 	.meta {
 		display: flex;
-		gap: 8px;
+		gap: 10px;
 		margin-top: 4px;
-		font-size: 11px;
 		color: var(--muted);
+		font-size: 11.5px;
+	}
+	.req {
+		color: var(--accent);
 	}
 	.input {
 		display: flex;
 		flex-direction: column;
-		gap: 6px;
+		gap: 8px;
 		margin-top: 16px;
 	}
-	.input > input {
+	.input > .field {
+		height: 42px;
+		padding: 0 12px;
 		font-size: 15px;
-		padding: 8px 10px;
+	}
+	.yesno {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 8px;
 	}
 	.option {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		padding: 8px 10px;
-		border: 1px solid var(--line);
-		border-radius: 6px;
+		gap: 10px;
+		min-height: 44px;
+		padding: 8px 14px;
+		border: 1px solid var(--line-strong);
+		border-radius: 10px;
+		font-size: 14px;
 		cursor: pointer;
+		transition:
+			border-color 0.12s,
+			background 0.12s;
+	}
+	.option:hover {
+		border-color: #b6c7ee;
+		background: var(--accent-softer);
 	}
 	.option:has(input:checked) {
 		border-color: var(--accent);
 		background: var(--accent-soft);
+		box-shadow: inset 0 0 0 1px var(--accent);
+	}
+	.option input {
+		accent-color: var(--accent);
+		width: 16px;
+		height: 16px;
+		margin: 0;
 	}
 	.error {
-		margin: 8px 0 0;
+		margin: 10px 0 0;
+		padding: 6px 10px;
+		border-radius: var(--radius-sm);
+		background: var(--danger-soft);
 		color: var(--danger);
-		font-size: 13px;
+		font-size: 12.5px;
 	}
 	.actions {
 		display: flex;
 		justify-content: space-between;
-		margin-top: 20px;
+		align-items: center;
+		margin-top: 22px;
 	}
 </style>

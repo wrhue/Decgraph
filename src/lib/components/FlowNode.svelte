@@ -2,60 +2,140 @@
 	import type { Node } from '@xyflow/svelte';
 	import type { NodeDef } from '#lib/core/types.ts';
 
+	export interface Branch {
+		/** ソケットの下に出す名前(1, 2, … / else) */
+		name: string;
+		when: string;
+		/** 再生中にこの枝を通ったか */
+		taken: boolean;
+	}
+
 	export type FlowNodeData = {
 		node: NodeDef;
 		/** 再生中の状態 */
 		state: 'idle' | 'visited' | 'current';
 		problem: 'error' | 'warning' | null;
+		width: number;
+		height: number;
+		/** match のみ。出力ソケットの並び */
+		branches: Branch[];
 	};
 	export type FlowNodeType = Node<FlowNodeData, 'dg'>;
 </script>
 
 <script lang="ts">
 	import { Handle, Position, type NodeProps } from '@xyflow/svelte';
-	import { NODE_W } from '#lib/core/layout.ts';
+	import { nodeKind } from '#lib/labels.ts';
 
 	let { data }: NodeProps<FlowNodeType> = $props();
 	const node = $derived(data.node);
-	const kind = $derived(node.type === 'question' ? (node.answer ?? '') : node.type);
+	const kind = $derived(nodeKind(node));
+	const isMatch = $derived(node.type === 'match');
+	// 分岐が無い match にも、線の行き先が無いことがわかるよう空のソケットを1つ出す
+	const sockets = $derived(
+		data.branches.length ? data.branches : [{ name: '', when: '', taken: false }]
+	);
+	function hexagon(w: number, h: number) {
+		const p = 1; // 線の太さぶん内側に描く
+		const tip = 18;
+		const mid = h / 2;
+		return `M ${tip} ${p} L ${w - tip} ${p} L ${w - p} ${mid} L ${w - tip} ${h - p} L ${tip} ${h - p} L ${p} ${mid} Z`;
+	}
+	const socketX = (i: number) => `${((i + 0.5) / sockets.length) * 100}%`;
 </script>
 
 <div
 	class="node {node.type} {data.state}"
 	class:error={data.problem === 'error'}
 	class:warning={data.problem === 'warning'}
-	style:width="{NODE_W}px"
+	style:width="{data.width}px"
+	style:height="{data.height}px"
 >
 	{#if node.type !== 'start'}
 		<Handle type="target" position={Position.Top} />
 	{/if}
-	<div class="head">
-		<span class="id">{node.id}</span>
-		<span class="kind">{kind}</span>
-	</div>
-	{#if node.label}
-		<div class="label" title={node.label}>{node.label}</div>
+
+	{#if isMatch}
+		<!-- 左右がとがった六角形。とがり具合は幅によらず一定 -->
+		<svg class="shape" viewBox="0 0 {data.width} {data.height}" aria-hidden="true">
+			<path d={hexagon(data.width, data.height)} />
+		</svg>
 	{/if}
-	<Handle type="source" position={Position.Bottom} />
+
+	<div class="body">
+		<span class="icon"><kind.icon size={isMatch ? 15 : 14} strokeWidth={2} /></span>
+		<div class="text">
+			<div class="head">
+				<span class="id">{node.id}</span>
+				<span class="kind">{kind.label}</span>
+			</div>
+			{#if node.label}
+				<div class="label" title={node.label}>{node.label}</div>
+			{:else if isMatch}
+				<div class="label">{data.branches.length ? `${data.branches.length} 方向に分岐` : '分岐先がありません'}</div>
+			{/if}
+		</div>
+	</div>
+
+	{#if isMatch}
+		{#each sockets as b, i (i)}
+			<Handle
+				type="source"
+				position={Position.Bottom}
+				id={`b${i}`}
+				class={b.taken ? 'taken' : b.name ? '' : 'empty'}
+				style={`left: ${socketX(i)}`}
+				isConnectable={false}
+			/>
+			<span class="socket-name" class:taken={b.taken} style:left={socketX(i)} title={b.when}>
+				{b.name}
+			</span>
+		{/each}
+	{:else}
+		<Handle type="source" position={Position.Bottom} isConnectable={false} />
+	{/if}
 </div>
 
 <style>
 	.node {
-		box-sizing: border-box;
-		padding: 8px 10px;
-		border: 1.5px solid var(--line-strong);
-		border-radius: 6px;
+		position: relative;
+		display: flex;
+		align-items: center;
+		padding: 0 12px;
+		border: 1px solid var(--line-strong);
+		border-radius: 10px;
 		background: var(--surface);
+		box-shadow: var(--shadow-sm);
 		font-size: 12px;
+		transition:
+			border-color 0.15s,
+			box-shadow 0.15s;
+	}
+	.node:hover {
+		box-shadow: var(--shadow);
+	}
+	.body {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		width: 100%;
+	}
+	.icon {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 30px;
+		height: 30px;
+		border-radius: 8px;
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.text {
+		flex: 1;
+		min-width: 0;
 		line-height: 1.35;
-	}
-	.node.start {
-		border-radius: 999px;
-		background: var(--surface-2);
-	}
-	.node.match {
-		border-style: dashed;
-		background: var(--match-bg);
 	}
 	.head {
 		display: flex;
@@ -64,44 +144,151 @@
 		gap: 8px;
 	}
 	.id {
-		font-family: var(--mono);
-		font-size: 13px;
-		font-weight: 600;
 		overflow: hidden;
+		font-family: var(--mono);
+		font-size: 12.5px;
+		font-weight: 600;
 		text-overflow: ellipsis;
 	}
 	.kind {
 		flex: none;
-		font-family: var(--mono);
-		font-size: 10px;
 		color: var(--muted);
+		font-size: 10.5px;
 	}
 	.label {
-		margin-top: 2px;
-		color: var(--muted);
-		white-space: nowrap;
+		margin-top: 1px;
 		overflow: hidden;
+		color: var(--text-2);
 		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
+
+	/* 開始: 丸いピル型、緑 */
+	.node.start {
+		border-radius: 999px;
+	}
+	.node.start .icon {
+		border-radius: 50%;
+		background: var(--ok-soft);
+		color: var(--ok);
+	}
+
+	/* 分岐: 六角形、琥珀色。枠と背景は SVG で描く */
+	.node.match {
+		--match: #d97706;
+		--match-soft: #fff7e8;
+		justify-content: center;
+		padding: 0 26px 12px;
+		border: none;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		filter: drop-shadow(0 1px 2px rgb(15 23 42 / 0.08));
+	}
+	.node.match:hover {
+		filter: drop-shadow(0 3px 8px rgb(15 23 42 / 0.12));
+	}
+	.shape {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		overflow: visible;
+	}
+	.shape path {
+		fill: var(--match-soft);
+		stroke: var(--match);
+		stroke-width: 1.5;
+		stroke-linejoin: round;
+	}
+	.node.match .icon {
+		background: var(--match);
+		color: #fff;
+	}
+	.node.match .kind {
+		color: var(--match);
+		font-weight: 600;
+	}
+	.socket-name {
+		position: absolute;
+		bottom: 12px;
+		transform: translateX(-50%);
+		padding: 0 5px;
+		border-radius: 999px;
+		color: #92400e;
+		font-family: var(--mono);
+		font-size: 10px;
+		font-weight: 600;
+		line-height: 15px;
+		pointer-events: auto;
+	}
+	.socket-name.taken {
+		background: var(--accent);
+		color: #fff;
+	}
+
+	/* ソケット */
+	.node :global(.svelte-flow__handle) {
+		width: 10px;
+		height: 10px;
+		border: 2px solid var(--surface);
+		background: #9aa3b2;
+	}
+	.node.match :global(.svelte-flow__handle-bottom) {
+		width: 13px;
+		height: 13px;
+		background: var(--match);
+	}
+	.node.match :global(.svelte-flow__handle.empty) {
+		border: 2px dashed var(--match);
+		background: var(--surface);
+	}
+	.node :global(.svelte-flow__handle.taken) {
+		background: var(--accent);
+	}
+
+	/* 再生中 */
 	.node.visited {
-		border-color: var(--accent);
-		background: var(--accent-soft);
+		border-color: #a9c2f7;
+		background: var(--accent-softer);
+	}
+	.node.match.visited .shape path {
+		stroke: var(--accent);
 	}
 	.node.current {
 		border-color: var(--accent);
-		border-style: solid;
-		background: var(--surface);
-		box-shadow: 0 0 0 3px var(--accent-ring);
+		box-shadow: 0 0 0 4px var(--accent-ring);
 	}
+	.node.current .icon {
+		background: var(--accent);
+		color: #fff;
+	}
+
+	/* 問題あり */
 	.node.warning {
 		border-color: var(--warn);
 	}
 	.node.error {
 		border-color: var(--danger);
-		border-style: solid;
+		box-shadow: 0 0 0 3px var(--danger-soft);
 	}
-	:global(.svelte-flow__node.selected) .node {
-		outline: 2px solid var(--text);
-		outline-offset: 2px;
+	.node.match.warning .shape path {
+		stroke: var(--warn);
+		stroke-dasharray: 4 3;
+	}
+	.node.match.error .shape path {
+		stroke: var(--danger);
+		stroke-width: 2;
+	}
+	.node.match.error {
+		box-shadow: none;
+	}
+
+	:global(.svelte-flow__node.selected) .node:not(.match) {
+		border-color: var(--text);
+	}
+	:global(.svelte-flow__node.selected) .node.match .shape path {
+		stroke: var(--text);
+		stroke-width: 2;
 	}
 </style>

@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { Background, Controls, SvelteFlow, type Edge } from '@xyflow/svelte';
+	import { Background, BackgroundVariant, Controls, SvelteFlow, type Edge } from '@xyflow/svelte';
 	import '@xyflow/svelte/dist/style.css';
-	import { layout } from '#lib/core/layout.ts';
+	import { layout, nodeSize } from '#lib/core/layout.ts';
 	import type { WalkResult } from '#lib/core/play.ts';
 	import { outEdges } from '#lib/core/schema.ts';
 	import type { Problem, Schema } from '#lib/core/types.ts';
@@ -32,8 +32,10 @@
 	);
 
 	const positions = $derived(layout(schema));
-	// ノードの顔ぶれが変わったら作り直して全体を画面に収める
-	const structureKey = $derived(schema.nodes.map((n) => n.id).join(','));
+	// ノードの顔ぶれか分岐の数が変わったら作り直して全体を画面に収める
+	const structureKey = $derived(
+		schema.nodes.map((n) => `${n.id}:${outEdges(schema, n.id).length}`).join(',')
+	);
 
 	let nodes = $state.raw<FlowNodeType[]>([]);
 	let edges = $state.raw<Edge[]>([]);
@@ -48,29 +50,46 @@
 					? 'warning'
 					: null;
 
-		nodes = schema.nodes.map((node) => ({
-			id: node.id,
-			type: 'dg',
-			position: positions[node.id],
-			selected: node.id === selected,
-			deletable: false,
-			data: {
-				node,
-				state: result?.current?.id === node.id ? 'current' : visited.has(node.id) ? 'visited' : 'idle',
-				problem: level(node.id)
-			}
-		}));
+		nodes = schema.nodes.map((node) => {
+			const { w, h } = nodeSize(schema, node);
+			const outs = node.type === 'match' ? outEdges(schema, node.id) : [];
+			return {
+				id: node.id,
+				type: 'dg',
+				position: positions[node.id],
+				selected: node.id === selected,
+				deletable: false,
+				width: w,
+				height: h,
+				data: {
+					node,
+					state:
+						result?.current?.id === node.id ? 'current' : visited.has(node.id) ? 'visited' : 'idle',
+					problem: level(node.id),
+					width: w,
+					height: h,
+					branches: outs.map((e, i) => ({
+						name: e.isElse ? 'else' : String(i + 1),
+						when: e.when ?? '',
+						taken: taken.has(e.index)
+					}))
+				}
+			};
+		});
 
 		const isMatch = new Set(schema.nodes.filter((n) => n.type === 'match').map((n) => n.id));
 		edges = schema.edges.map((e) => {
 			const broken = problems.some((p) => p.edge === e.index && p.level === 'error');
-			const order = outEdges(schema, e.from).indexOf(e) + 1;
+			const match = isMatch.has(e.from);
 			return {
 				id: `e${e.index}`,
 				source: e.from,
+				sourceHandle: match ? `b${outEdges(schema, e.from).indexOf(e)}` : undefined,
 				target: e.to,
-				label: isMatch.has(e.from) ? `${order}) ${e.when ?? '?'}` : undefined,
-				class: broken ? 'broken' : taken.has(e.index) ? 'taken' : '',
+				label: match ? (e.isElse ? 'それ以外' : (e.when ?? '?')) : undefined,
+				class: [broken ? 'broken' : taken.has(e.index) ? 'taken' : '', e.isElse ? 'else' : '']
+					.join(' ')
+					.trim(),
 				selectable: false,
 				deletable: false
 			};
@@ -85,6 +104,8 @@
 			bind:edges
 			{nodeTypes}
 			fitView
+			fitViewOptions={{ padding: 0.15 }}
+			forceColorMode="light"
 			minZoom={0.2}
 			nodesConnectable={false}
 			onnodeclick={({ node }) => (selected = node.id)}
@@ -97,15 +118,17 @@
 					}))
 				)}
 		>
-			<Background />
+			<Background variant={BackgroundVariant.Lines} gap={24} />
 			<Controls showLock={false} />
 		</SvelteFlow>
 	{/key}
 
 	{#if selectedMatch}
 		<div class="inspector">
-			<MatchInspector {schema} matchId={selectedMatch.id} {onwhen} />
+			<MatchInspector {schema} matchId={selectedMatch.id} {onwhen} onclose={() => (selected = null)} />
 		</div>
+	{:else}
+		<p class="tip">分岐ノード(六角形)をクリックすると、条件を編集できます</p>
 	{/if}
 </div>
 
@@ -113,35 +136,74 @@
 	.graph {
 		position: relative;
 		height: 100%;
-		--xy-edge-stroke-default: var(--line-strong);
-		--xy-edge-label-color-default: var(--text);
-		--xy-edge-label-background-color-default: var(--bg);
-		--xy-background-color-default: var(--bg);
-		--xy-handle-background-color-default: var(--line-strong);
-		--xy-handle-border-color-default: var(--bg);
+		--xy-background-color-default: var(--canvas);
+		--xy-background-pattern-color-default: #e1e5ec;
+		--xy-edge-stroke-default: #a7afbd;
+		--xy-edge-stroke-width-default: 1.6;
+		--xy-edge-label-color-default: var(--text-2);
+		--xy-edge-label-background-color-default: transparent;
+		--xy-controls-button-background-color-default: var(--surface);
+		--xy-controls-button-background-color-hover-default: var(--surface-2);
+		--xy-controls-button-border-color-default: var(--line);
+		--xy-attribution-background-color-default: transparent;
 	}
 	.graph :global(.svelte-flow__edge-label) {
+		padding: 2px 8px;
+		border: 1px solid #f3dcb5;
+		border-radius: 999px;
+		background: #fffaf0;
+		color: #92400e;
 		font-family: var(--mono);
-		font-size: 11px;
+		font-size: 10.5px;
+		box-shadow: var(--shadow-sm);
+	}
+	.graph :global(.svelte-flow__edge.else .svelte-flow__edge-label) {
+		border-color: var(--line);
+		background: var(--surface);
+		color: var(--muted);
+		font-family: var(--sans);
 	}
 	.graph :global(.svelte-flow__edge.taken path.svelte-flow__edge-path) {
 		stroke: var(--accent);
-		stroke-width: 2.5;
+		stroke-width: 2.6;
+	}
+	.graph :global(.svelte-flow__edge.taken .svelte-flow__edge-label) {
+		border-color: var(--accent);
+		background: var(--accent);
+		color: #fff;
 	}
 	.graph :global(.svelte-flow__edge.broken path.svelte-flow__edge-path) {
 		stroke: var(--danger);
-		stroke-dasharray: 4 3;
+		stroke-dasharray: 5 4;
+	}
+	.graph :global(.svelte-flow__controls) {
+		overflow: hidden;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		box-shadow: var(--shadow-sm);
 	}
 	.inspector {
 		position: absolute;
-		top: 10px;
-		right: 10px;
-		width: min(380px, calc(100% - 20px));
-		max-height: calc(100% - 20px);
+		top: 12px;
+		right: 12px;
+		width: min(400px, calc(100% - 24px));
+		max-height: calc(100% - 24px);
 		overflow: auto;
+		border: 1px solid var(--line);
+		border-radius: 10px;
 		background: var(--surface);
-		border: 1px solid var(--line-strong);
-		border-radius: 8px;
-		box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+		box-shadow: var(--shadow);
+	}
+	.tip {
+		position: absolute;
+		top: 12px;
+		right: 12px;
+		margin: 0;
+		padding: 5px 10px;
+		border-radius: 999px;
+		background: rgb(255 255 255 / 0.85);
+		color: var(--muted);
+		font-size: 11.5px;
+		pointer-events: none;
 	}
 </style>

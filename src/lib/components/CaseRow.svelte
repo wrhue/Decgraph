@@ -4,12 +4,15 @@
 	export interface Variable {
 		/** 式に書く名前(`age` や `::region`) */
 		ref: string;
+		label?: string;
 		type: AnswerType | ParamType;
 		options?: Option[];
 	}
 </script>
 
 <script lang="ts">
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import Wand from '@lucide/svelte/icons/wand-sparkles';
 	import { untrack } from 'svelte';
 	import { CMP_OPS, type CmpOp } from '#lib/core/expr.ts';
 	import type { EdgeDef } from '#lib/core/types.ts';
@@ -26,8 +29,19 @@
 		onwhen: (edgeIndex: number, when: string) => void;
 	} = $props();
 
+	const OP_LABEL: Record<CmpOp, string> = {
+		'==': 'と等しい',
+		'!=': 'と等しくない',
+		'>': 'より大きい',
+		'>=': '以上',
+		'<': 'より小さい',
+		'<=': '以下',
+		contains: 'を含む'
+	};
+
 	// 親が when ごとに key を付けて作り直すので、初期値として読むだけでよい
 	let text = $state(untrack(() => edge.when ?? ''));
+	let showBuilder = $state(false);
 
 	const defaultOp = (v?: Variable): CmpOp => (v?.type === 'multi_select' ? 'contains' : '==');
 	const defaultValue = (v?: Variable) =>
@@ -46,7 +60,7 @@
 		value = defaultValue(v);
 	}
 
-	/** ビルダーの入力値を式のリテラルにする */
+	/** かんたん設定の入力値を式のリテラルにする */
 	function literal(): string {
 		const v = variable;
 		if (!v) return '""';
@@ -62,92 +76,163 @@
 </script>
 
 <div class="case">
-	<div class="title">{order}) <span class="arrow">→</span> <code>{edge.to}</code></div>
-	<form
-		class="row"
-		onsubmit={(e) => {
-			e.preventDefault();
-			commit(text);
-		}}
-	>
-		<input
-			class="when"
-			aria-label="条件式"
-			spellcheck="false"
-			placeholder="age > 3"
-			bind:value={text}
-			onblur={() => commit(text)}
-		/>
-		<button type="button" onclick={() => commit('else')} disabled={edge.isElse}>else</button>
-	</form>
+	<div class="title">
+		<span class="badge" class:else={edge.isElse}>{edge.isElse ? 'else' : order}</span>
+		<ArrowDown size={13} />
+		<code>{edge.to}</code>
+		{#if !edge.isElse}
+			<button class="btn ghost mini" onclick={() => commit('else')} title="この道を「それ以外すべて」にする">
+				それ以外にする
+			</button>
+		{/if}
+	</div>
+
+	{#if edge.isElse}
+		<p class="else-note">上のどれにも当てはまらなかったとき、ここへ進みます。</p>
+	{:else}
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				commit(text);
+			}}
+		>
+			<input
+				class="field mono"
+				aria-label="条件式"
+				spellcheck="false"
+				placeholder="age > 3"
+				bind:value={text}
+				onblur={() => commit(text)}
+			/>
+		</form>
+	{/if}
+
 	{#if variables.length}
-		<div class="row builder">
-			<select aria-label="変数" value={ref} onchange={(e) => pickVariable(e.currentTarget.value)}>
-				{#each variables as v (v.ref)}
-					<option value={v.ref}>{v.ref}</option>
-				{/each}
-			</select>
-			<select aria-label="演算子" bind:value={op}>
-				{#each CMP_OPS as o (o)}
-					<option value={o}>{o}</option>
-				{/each}
-			</select>
-			{#if variable?.type === 'boolean'}
-				<select aria-label="値" bind:value>
-					<option value="true">true</option>
-					<option value="false">false</option>
-				</select>
-			{:else if variable?.options}
-				<select aria-label="値" bind:value>
-					{#each variable.options as o (o.value)}
-						<option value={String(o.value)}>{o.label}</option>
+		<button class="builder-toggle" onclick={() => (showBuilder = !showBuilder)} aria-expanded={showBuilder}>
+			<Wand size={13} />かんたん設定で条件を作る
+		</button>
+		{#if showBuilder}
+			<div class="builder">
+				<select class="field" aria-label="変数" value={ref} onchange={(e) => pickVariable(e.currentTarget.value)}>
+					{#each variables as v (v.ref)}
+						<option value={v.ref}>{v.ref}{v.label ? `(${v.label})` : ''}</option>
 					{/each}
 				</select>
-			{:else}
-				<input
-					aria-label="値"
-					type={variable?.type === 'number' ? 'number' : variable?.type === 'date' ? 'date' : 'text'}
-					placeholder="値"
-					{value}
-					oninput={(e) => (value = e.currentTarget.value)}
-				/>
-			{/if}
-			<button type="button" onclick={() => commit(`${ref} ${op} ${literal()}`)}>セット</button>
-		</div>
+				<div class="line">
+					{#if variable?.type === 'boolean'}
+						<select class="field" aria-label="値" bind:value>
+							<option value="true">はい</option>
+							<option value="false">いいえ</option>
+						</select>
+					{:else if variable?.options}
+						<select class="field" aria-label="値" bind:value>
+							{#each variable.options as o (o.value)}
+								<option value={String(o.value)}>{o.label}</option>
+							{/each}
+						</select>
+					{:else}
+						<input
+							class="field"
+							aria-label="値"
+							type={variable?.type === 'number' ? 'number' : variable?.type === 'date' ? 'date' : 'text'}
+							placeholder="値"
+							{value}
+							oninput={(e) => (value = e.currentTarget.value)}
+						/>
+					{/if}
+					<select class="field op" aria-label="演算子" bind:value={op}>
+						{#each CMP_OPS as o (o)}
+							<option value={o}>{OP_LABEL[o]}</option>
+						{/each}
+					</select>
+				</div>
+				<button class="btn soft" onclick={() => commit(`${ref} ${op} ${literal()}`)}>この条件にする</button>
+			</div>
+		{/if}
 	{/if}
 </div>
 
 <style>
 	.case {
-		margin-top: 10px;
-		padding-top: 10px;
-		border-top: 1px solid var(--line);
+		margin-top: 12px;
+		padding: 10px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface-2);
 	}
 	.title {
-		margin-bottom: 4px;
-		font-weight: 600;
-	}
-	.arrow {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-bottom: 8px;
 		color: var(--muted);
 	}
-	.row {
-		display: flex;
-		gap: 4px;
+	.title code {
+		color: var(--text);
+		font-weight: 600;
+	}
+	.badge {
+		display: grid;
+		place-items: center;
+		min-width: 20px;
+		height: 20px;
+		padding: 0 5px;
+		border-radius: 999px;
+		background: #d97706;
+		color: #fff;
+		font-family: var(--mono);
+		font-size: 11px;
+		font-weight: 600;
+	}
+	.badge.else {
+		background: #9aa3b2;
+	}
+	.mini {
+		height: 24px;
+		margin-left: auto;
+		padding: 0 8px;
+		font-size: 11.5px;
+	}
+	.else-note {
+		margin: 0;
+		color: var(--text-2);
+		font-size: 12px;
+	}
+	.builder-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		margin-top: 8px;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--accent);
+		font-size: 12px;
+		cursor: pointer;
 	}
 	.builder {
-		margin-top: 4px;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin-top: 8px;
+		padding: 10px;
+		border: 1px solid #d6e3fd;
+		border-radius: var(--radius-sm);
+		background: var(--accent-softer);
 	}
-	.when {
+	.line {
+		display: flex;
+		gap: 6px;
+	}
+	.line .field {
 		flex: 1;
 		min-width: 0;
-		font-family: var(--mono);
 	}
-	.builder select,
-	.builder input {
-		flex: 1;
-		min-width: 0;
-	}
-	.builder select:nth-child(2) {
+	.line .op {
 		flex: none;
+		width: 118px;
+	}
+	.builder .btn {
+		align-self: flex-end;
 	}
 </style>

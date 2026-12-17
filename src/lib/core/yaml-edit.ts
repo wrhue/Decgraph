@@ -1,5 +1,7 @@
-// GUI操作(ノードのドラッグ、条件ビルダー)の結果を、コメントや書式を保ったままYAMLへ書き戻す。
-import { isMap, isSeq, parseDocument, type Document } from 'yaml';
+// GUI操作の結果を、コメントや書式を保ったままYAMLへ書き戻す。
+import { isMap, isScalar, isSeq, parseDocument, Pair, type Document, type YAMLMap } from 'yaml';
+import { rewriteRefs, type Ref } from './expr';
+import type { ParamType, Scalar } from './types';
 
 function edit(text: string, fn: (doc: Document) => boolean): string {
 	const doc = parseDocument(text);
@@ -26,4 +28,141 @@ export function setEdgeWhen(text: string, edgeIndex: number, when: string): stri
 		doc.setIn(['edges', edgeIndex, 'when'], when);
 		return true;
 	});
+}
+
+// ---------------------------------------------------------------- グラフ設定
+
+/** トップレベルの title / version / strict を書き換える。null なら項目ごと消す */
+export function setGraphField(
+	text: string,
+	key: 'title' | 'version' | 'strict',
+	value: string | boolean | null
+): string {
+	return edit(text, (doc) => {
+		if (!isMap(doc.contents)) return false;
+		if (value === null || value === '') doc.delete(key);
+		else if (doc.has(key)) doc.set(key, value);
+		else insertBefore(doc, key, value, ['params', 'nodes']);
+		return true;
+	});
+}
+
+/** グラフの id を変え、条件式の `旧id::name` も新しい id に書き換える */
+export function renameGraph(text: string, newId: string): string {
+	return edit(text, (doc) => {
+		if (!isMap(doc.contents)) return false;
+		const oldId = doc.get('id');
+		doc.set('id', newId);
+		rewriteWhens(doc, (ref) =>
+			ref.kind === 'param' && ref.graph !== null && ref.graph === oldId ? `${newId}::${ref.name}` : null
+		);
+		return true;
+	});
+}
+
+// ---------------------------------------------------------------- パラメーター
+
+export interface ParamFields {
+	name: string;
+	type: ParamType;
+	label?: string;
+	default: Scalar | null;
+}
+
+function paramsMap(doc: Document): YAMLMap | null {
+	const params = doc.get('params');
+	return isMap(params) ? params : null;
+}
+
+/** トップレベルに key を足す。before に挙げたキーのうち最初に見つかったものの直前に置く */
+function insertBefore(doc: Document, key: string, value: unknown, before: string[]) {
+	const root = doc.contents as YAMLMap;
+	const pair = new Pair(doc.createNode(key), doc.createNode(value));
+	const at = root.items.findIndex((p) => isScalar(p.key) && before.includes(String(p.key.value)));
+	if (at < 0) root.items.push(pair);
+	else root.items.splice(at, 0, pair);
+}
+
+function writeParamBody(doc: Document, name: string, f: ParamFields) {
+	doc.setIn(['params', name, 'type'], f.type);
+	if (f.default === null) doc.deleteIn(['params', name, 'default']);
+	else doc.setIn(['params', name, 'default'], f.default);
+	if (f.label) doc.setIn(['params', name, 'label'], f.label);
+	else doc.deleteIn(['params', name, 'label']);
+}
+
+export function addParam(text: string, f: ParamFields): string {
+	return edit(text, (doc) => {
+		if (!isMap(doc.contents)) return false;
+		const body: Record<string, unknown> = { type: f.type };
+		if (f.default !== null) body.default = f.default;
+		if (f.label) body.label = f.label;
+		const params = paramsMap(doc);
+		if (params) {
+			if (params.has(f.name)) return false;
+			params.set(f.name, doc.createNode(body));
+		} else {
+			doc.delete('params');
+			insertBefore(doc, 'params', { [f.name]: body }, ['nodes', 'edges']);
+		}
+		return true;
+	});
+}
+
+/**
+ * oldName のパラメーターを f の内容にする。名前が変わったときは、
+ * 条件式の `::old` `グラフid::old` と、ノードと被らない裸の `old` も新しい名前に書き換える。
+ */
+export function updateParam(text: string, oldName: string, f: ParamFields): string {
+	return edit(text, (doc) => {
+		const params = paramsMap(doc);
+		const pair = params?.items.find((p) => isScalar(p.key) && p.key.value === oldName);
+		if (!params || !pair || !isScalar(pair.key)) return false;
+		if (f.name !== oldName) {
+			if (params.has(f.name)) return false;
+			pair.key.value = f.name;
+			const nodeIds = nodeIdSet(doc);
+			rewriteWhens(doc, (ref) =>
+				ref.name !== oldName
+					? null
+					: ref.kind === 'param'
+						? `${ref.graph ?? ''}::${f.name}`
+						: nodeIds.has(oldName)
+							? null
+							: f.name
+			);
+		}
+		if (!isMap(pair.value)) pair.value = doc.createNode({});
+		writeParamBody(doc, f.name, f);
+		return true;
+	});
+}
+
+export function removeParam(text: string, name: string): string {
+	return edit(text, (doc) => {
+		const params = paramsMap(doc);
+		if (!params?.has(name)) return false;
+		params.delete(name);
+		if (params.items.length === 0) doc.delete('params');
+		return true;
+	});
+}
+
+function nodeIdSet(doc: Document): Set<string> {
+	const nodes = doc.get('nodes');
+	const ids = new Set<string>();
+	if (isSeq(nodes)) for (const n of nodes.items) if (isMap(n)) ids.add(String(n.get('id')));
+	return ids;
+}
+
+function rewriteWhens(doc: Document, rename: (ref: Ref) => string | null) {
+	const edges = doc.get('edges');
+	if (!isSeq(edges)) return;
+	for (const e of edges.items) {
+		if (!isMap(e)) continue;
+		const when = e.get('when');
+		if (typeof when !== 'string' || when.trim() === 'else') continue;
+		const next = rewriteRefs(when, rename);
+		if (next !== when) e.set('when', next);
+	}
 }

@@ -330,4 +330,16 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 	}
 }
 
-export const hasErrors = (problems: Problem[]) => problems.some((p) => p.level === 'error');
+/** パラメーターを参照している線(match の枝)の数 */
+export function paramUsage(schema: Schema, name: string): number {
+	const nodeIds = new Set(schema.nodes.map((n) => n.id));
+	return schema.edges.filter((e) =>
+		e.expr
+			? collectRefs(e.expr).some((r) =>
+					r.kind === 'param' ? r.name === name : r.name === name && !nodeIds.has(name)
+				)
+			: false
+	).length;
+}
+
+export const hasErrors =(problems: Problem[]) => problems.some((p) => p.level === 'error');

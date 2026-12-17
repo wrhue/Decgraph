@@ -1,11 +1,29 @@
 <script lang="ts">
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import FileCode from '@lucide/svelte/icons/file-code';
+	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import Save from '@lucide/svelte/icons/save';
+	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import Workflow from '@lucide/svelte/icons/workflow';
+	import ParamPanel from '#lib/components/ParamPanel.svelte';
+	import YamlEditor from '#lib/components/YamlEditor.svelte';
 	import aiPrompt from '#lib/ai-prompt.md?raw';
 	import Graph from '#lib/components/Graph.svelte';
 	import PlayPane from '#lib/components/PlayPane.svelte';
 	import { walk } from '#lib/core/play.ts';
 	import { hasErrors, parseSchema } from '#lib/core/schema.ts';
 	import type { Value } from '#lib/core/types.ts';
-	import { setEdgeWhen, setNodePos } from '#lib/core/yaml-edit.ts';
+	import {
+		addParam,
+		removeParam,
+		renameGraph,
+		setEdgeWhen,
+		setGraphField,
+		setNodePos,
+		updateParam
+	} from '#lib/core/yaml-edit.ts';
 	import { openYaml, saveYamlAs, writeYaml } from '#lib/file.ts';
 	import sample from '#lib/sample.yaml?raw';
 
@@ -19,7 +37,9 @@
 	const schema = $derived(parsed.schema);
 	const problems = $derived(parsed.problems);
 	const errorCount = $derived(problems.filter((p) => p.level === 'error').length);
+	const warnCount = $derived(problems.length - errorCount);
 	let showYaml = $state(true);
+	let showProblems = $state(false);
 
 	// --- 再生
 	let started = $state(false);
@@ -109,59 +129,112 @@
 
 <div class="app">
 	<header>
-		<h1>Decgraph</h1>
-		<span class="file">
-			{file?.name ?? 'サンプル(未保存)'}{#if dirty}<span class="dirty" title="未保存の変更があります"> ●</span>{/if}
+		<div class="brand">
+			<span class="logo"><Workflow size={17} strokeWidth={2.2} /></span>
+			<h1>Decgraph</h1>
+		</div>
+		<span class="divider"></span>
+		<span class="file">{file?.name ?? 'サンプル'}</span>
+		<span class="state" class:dirty>
+			<i></i>{dirty ? '未保存の変更があります' : file ? '保存済み' : '未保存'}
 		</span>
-		<button onclick={open}>開く</button>
-		<button onclick={save} disabled={!dirty && !!file}>保存</button>
-		<button onclick={saveAs}>別名で保存</button>
+
 		<span class="notice" role="status">{notice}</span>
-		<button onclick={() => copy(aiPrompt, 'AI用プロンプト')} title="ChatGPTなどに渡すスキーマ仕様のプロンプト">
-			AI用プロンプトをコピー
+
+		<button class="btn ghost" onclick={open}><FolderOpen size={15} />開く</button>
+		<button class="btn ghost" onclick={save} disabled={!dirty && !!file} title="Ctrl+S">
+			<Save size={15} />保存
+		</button>
+		<button class="btn ghost" onclick={saveAs}>別名で保存</button>
+		<button
+			class="btn soft"
+			onclick={() => copy(aiPrompt, 'AI用プロンプト')}
+			title="ChatGPTなどに貼り付けると、スキーマYAMLを書いてもらえます"
+		>
+			<Sparkles size={15} />AI用プロンプトをコピー
 		</button>
 	</header>
 
 	<main>
+		{#if schema}
+			<ParamPanel
+				{schema}
+				onfield={(key, value) => (yamlText = setGraphField(yamlText, key, value))}
+				onrename={(id) => (yamlText = renameGraph(yamlText, id))}
+				onadd={(f) => (yamlText = addParam(yamlText, f))}
+				onupdate={(oldName, f) => (yamlText = updateParam(yamlText, oldName, f))}
+				onremove={(name) => (yamlText = removeParam(yamlText, name))}
+			/>
+		{:else}
+			<aside class="side-empty">
+				<p class="hint">スキーマを読み込めると、ここでグラフの設定とパラメーターを編集できます。</p>
+			</aside>
+		{/if}
+
 		<section class="editor">
-			<div class="graph">
-				{#if schema}
-					<Graph
-						{schema}
-						{problems}
-						{result}
-						onmove={(moved) => {
-							yamlText = moved.reduce((text, m) => setNodePos(text, m.id, m.pos), yamlText);
-						}}
-						onwhen={(index, when) => (yamlText = setEdgeWhen(yamlText, index, when))}
-					/>
-				{:else}
-					<p class="empty">YAMLを読み込めないため、グラフを表示できません。</p>
-				{/if}
+			<div class="panel graph-panel">
+				<div class="panel-head">
+					<Workflow size={15} strokeWidth={2} />
+					<h2 class="panel-title">フロー図</h2>
+					{#if schema}
+						<span class="hint">{schema.title ?? schema.id}</span>
+					{/if}
+					<span class="hint right">ドラッグで移動・ホイールでズーム</span>
+				</div>
+				<div class="graph">
+					{#if schema}
+						<Graph
+							{schema}
+							{problems}
+							{result}
+							onmove={(moved) => {
+								yamlText = moved.reduce((text, m) => setNodePos(text, m.id, m.pos), yamlText);
+							}}
+							onwhen={(index, when) => (yamlText = setEdgeWhen(yamlText, index, when))}
+						/>
+					{:else}
+						<div class="empty">
+							<TriangleAlert size={22} />
+							<p>YAMLの書き方に誤りがあるため、図を表示できません。<br />下のスキーマを確認してください。</p>
+						</div>
+					{/if}
+				</div>
 			</div>
 
-			<div class="source" class:open={showYaml}>
-				<div class="bar">
+			<div class="panel source" class:open={showYaml}>
+				<div class="panel-head">
 					<button class="toggle" aria-expanded={showYaml} onclick={() => (showYaml = !showYaml)}>
-						{showYaml ? '▾' : '▸'} スキーマYAML
+						<span class="chev" class:closed={!showYaml}><ChevronDown size={15} /></span>
+						<FileCode size={15} strokeWidth={2} />
+						<h2 class="panel-title">スキーマ(YAML)</h2>
 					</button>
-					<span class="count" class:bad={errorCount > 0}>
+					<button
+						class="chip {errorCount ? 'bad' : warnCount ? 'warn' : 'ok'}"
+						onclick={() => (showProblems = !showProblems)}
+						disabled={problems.length === 0}
+						title={problems.length ? '内容を表示' : ''}
+					>
 						{#if problems.length === 0}
-							問題なし
+							<CircleCheck size={13} />問題なし
 						{:else}
-							エラー {errorCount} / 警告 {problems.length - errorCount}
+							<TriangleAlert size={13} />
+							{errorCount ? `要修正 ${errorCount}` : ''}{errorCount && warnCount ? '・' : ''}{warnCount
+								? `注意 ${warnCount}`
+								: ''}
 						{/if}
-					</span>
+					</button>
 				</div>
-				{#if problems.length}
+				{#if problems.length && (showProblems || errorCount > 0)}
 					<ul class="problems">
 						{#each problems as p, i (i)}
-							<li class={p.level}>{p.level === 'error' ? 'エラー' : '警告'}: {p.message}</li>
+							<li class={p.level}>
+								<span class="tag">{p.level === 'error' ? '要修正' : '注意'}</span>{p.message}
+							</li>
 						{/each}
 					</ul>
 				{/if}
 				{#if showYaml}
-					<textarea aria-label="スキーマYAML" spellcheck="false" bind:value={yamlText}></textarea>
+					<div class="code"><YamlEditor bind:value={yamlText} /></div>
 				{/if}
 			</div>
 		</section>
@@ -190,126 +263,236 @@
 			/>
 		</section>
 	</main>
+
+	<footer>
+		{#if schema}
+			<span>{schema.nodes.length} ノード</span>
+			<span>{schema.edges.length} 本の線</span>
+			<span>{schema.params.length} パラメーター</span>
+			<span class="right">バージョン <code>{schema.version}</code></span>
+		{:else}
+			<span>スキーマを読み込めません</span>
+		{/if}
+	</footer>
 </div>
 
 <style>
 	.app {
 		display: grid;
-		grid-template-rows: auto 1fr;
+		grid-template-rows: auto 1fr auto;
 		height: 100vh;
 	}
+
+	/* ---------------- ヘッダー */
 	header {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		padding: 8px 12px;
+		gap: 6px;
+		height: 52px;
+		padding: 0 14px;
 		border-bottom: 1px solid var(--line);
 		background: var(--surface);
 	}
+	.brand {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+	}
+	.logo {
+		display: grid;
+		place-items: center;
+		width: 28px;
+		height: 28px;
+		border-radius: 8px;
+		background: var(--accent);
+		color: #fff;
+	}
 	h1 {
-		margin: 0 4px 0 0;
-		font-size: 15px;
+		margin: 0;
+		font-size: 16px;
+		font-weight: 700;
+		letter-spacing: 0.01em;
+	}
+	.divider {
+		width: 1px;
+		height: 20px;
+		margin: 0 10px;
+		background: var(--line);
 	}
 	.file {
-		margin-right: 8px;
-		font-family: var(--mono);
-		font-size: 12px;
-		color: var(--muted);
+		font-size: 13px;
+		font-weight: 500;
 	}
-	.dirty {
+	.state {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin-left: 12px;
+		color: var(--muted);
+		font-size: 12px;
+	}
+	.state i {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: #b9c0cb;
+	}
+	.state.dirty {
 		color: var(--warn);
+	}
+	.state.dirty i {
+		background: var(--warn);
 	}
 	.notice {
 		flex: 1;
-		text-align: right;
+		padding-right: 8px;
+		color: var(--ok);
 		font-size: 12px;
-		color: var(--muted);
+		text-align: right;
 	}
+	header .btn.soft {
+		margin-left: 6px;
+	}
+
+	/* ---------------- 本体 */
 	main {
 		display: grid;
-		grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
+		grid-template-columns: 288px minmax(0, 1fr) minmax(360px, 30%);
 		min-height: 0;
+	}
+	.side-empty {
+		padding: 16px;
+		border-right: 1px solid var(--line);
+		background: var(--surface);
 	}
 	.editor {
-		display: grid;
-		grid-template-rows: minmax(0, 1fr) auto;
-		min-height: 0;
-		border-right: 1px solid var(--line);
-	}
-	.graph {
-		min-height: 0;
-	}
-	.empty {
-		margin: 0;
-		padding: 24px;
-		color: var(--muted);
-	}
-	.source {
 		display: flex;
 		flex-direction: column;
 		min-height: 0;
-		max-height: 45vh;
+		min-width: 0;
+		border-right: 1px solid var(--line);
+	}
+	.panel {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+		background: var(--surface);
+	}
+	.graph-panel {
+		flex: 1;
+	}
+	.right {
+		margin-left: auto;
+	}
+	.graph {
+		flex: 1;
+		min-height: 0;
+	}
+	.empty {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		height: 100%;
+		background: var(--canvas);
+		color: var(--muted);
+		text-align: center;
+	}
+	.empty p {
+		margin: 0;
+		line-height: 1.7;
+	}
+
+	/* ---------------- スキーマ */
+	.source {
+		flex: none;
+		max-height: 46vh;
 		border-top: 1px solid var(--line);
 	}
 	.source.open {
-		height: 36vh;
+		height: 38vh;
 	}
 	.toggle {
+		display: flex;
+		align-items: center;
+		gap: 8px;
 		padding: 0;
 		border: none;
 		background: none;
-		color: inherit;
+		cursor: pointer;
 	}
-	.bar {
+	.chev {
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 6px 12px;
-		font-size: 12px;
 		color: var(--muted);
-		background: var(--surface);
-		border-bottom: 1px solid var(--line);
+		transition: transform 0.15s;
 	}
-	.count.bad {
-		color: var(--danger);
-		font-weight: 600;
+	.chev.closed {
+		transform: rotate(-90deg);
+	}
+	.chip {
+		margin-left: auto;
+		border: none;
+		cursor: pointer;
+	}
+	.chip:disabled {
+		cursor: default;
 	}
 	.problems {
 		flex: none;
-		max-height: 9em;
+		max-height: 30%;
 		margin: 0;
-		padding: 6px 12px;
+		padding: 8px 14px;
 		overflow: auto;
 		list-style: none;
-		font-size: 12px;
-		line-height: 1.6;
 		border-bottom: 1px solid var(--line);
-	}
-	.problems .error {
-		color: var(--danger);
-	}
-	.problems .warning {
-		color: var(--warn);
-	}
-	textarea {
-		flex: 1;
-		min-height: 0;
-		padding: 10px 12px;
-		border: none;
-		resize: none;
-		background: var(--bg);
-		font-family: var(--mono);
+		background: var(--surface-2);
 		font-size: 12px;
 		line-height: 1.5;
-		tab-size: 2;
 	}
-	textarea:focus-visible {
-		outline: none;
-		background: var(--surface);
+	.problems li {
+		display: flex;
+		gap: 8px;
+		padding: 3px 0;
 	}
+	.tag {
+		flex: none;
+		height: 18px;
+		padding: 0 6px;
+		border-radius: 4px;
+		font-size: 10.5px;
+		font-weight: 600;
+		line-height: 18px;
+	}
+	.problems .error .tag {
+		background: var(--danger-soft);
+		color: var(--danger);
+	}
+	.problems .warning .tag {
+		background: var(--warn-soft);
+		color: var(--warn);
+	}
+	.code {
+		flex: 1;
+		min-height: 0;
+	}
+
+	/* ---------------- 回答 */
 	.player {
 		min-height: 0;
-		overflow: auto;
 		background: var(--surface);
+	}
+
+	/* ---------------- ステータスバー */
+	footer {
+		display: flex;
+		align-items: center;
+		gap: 16px;
+		height: 28px;
+		padding: 0 14px;
+		border-top: 1px solid var(--line);
+		background: var(--surface);
+		color: var(--muted);
+		font-size: 11.5px;
 	}
 </style>

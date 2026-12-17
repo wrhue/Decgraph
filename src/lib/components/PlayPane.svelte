@@ -1,4 +1,12 @@
 <script lang="ts">
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import Copy from '@lucide/svelte/icons/copy';
+	import Download from '@lucide/svelte/icons/download';
+	import MessageCircleQuestion from '@lucide/svelte/icons/message-circle-question-mark';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import Play from '@lucide/svelte/icons/play';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import { buildAnswerYaml, initialParams, type WalkResult } from '#lib/core/play.ts';
 	import type { Problem, Schema, Value } from '#lib/core/types.ts';
 	import QuestionForm from './QuestionForm.svelte';
@@ -50,174 +58,299 @@
 	const answerYaml = $derived(
 		schema && result && !result.current ? buildAnswerYaml(schema, params, result, new Date()) : ''
 	);
-	const show = (v: Value) => (v === null ? '(未回答)' : Array.isArray(v) ? v.join(', ') : String(v));
+	const show = (v: Value) =>
+		v === null ? '(未回答)' : v === true ? 'はい' : v === false ? 'いいえ' : Array.isArray(v) ? v.join('、') : String(v);
 </script>
 
-<div class="play">
-	{#if !schema || errors.length}
-		<h2>再生できません</h2>
-		<p class="muted">スキーマのエラーを直すと再生できます。</p>
-		<ul class="errors">
-			{#each errors as p, i (i)}
-				<li>{p.message}</li>
-			{/each}
-		</ul>
-	{:else if !result}
-		<h2>{schema.title ?? schema.id}</h2>
-		<p class="muted"><code>{schema.id}</code> / version <code>{schema.version}</code></p>
-		<form onsubmit={start}>
-			{#each schema.params as p (p.name)}
-				<label class="param">
-					<span>{p.label ?? p.name} <code>::{p.name}</code></span>
-					{#if p.type === 'boolean'}
-						<input
-							type="checkbox"
-							checked={paramValue(p.name) === true}
-							onchange={(e) => (overrides[p.name] = e.currentTarget.checked)}
-						/>
-					{:else}
-						<input
-							type={p.type === 'number' ? 'number' : 'text'}
-							step="any"
-							value={paramValue(p.name) ?? ''}
-							oninput={(e) => {
-								const s = e.currentTarget.value;
-								overrides[p.name] = s === '' ? null : p.type === 'number' ? Number(s) : s;
-							}}
-						/>
-					{/if}
-				</label>
-			{/each}
-			<button type="submit" class="primary start">開始</button>
-		</form>
-	{:else}
-		{#if result.current}
-			<p class="progress">{result.answered.length + 1} 問目</p>
-			{#key result.current.id}
-				<QuestionForm
-					node={result.current}
-					initial={answers[result.current.id] ?? null}
-					canBack={result.answered.length > 0}
-					onnext={(v) => onanswer(result.current!.id, v)}
-					onback={() => onjump(result.answered.length - 1)}
-				/>
-			{/key}
-		{:else}
-			<h2>回答が完了しました</h2>
-			<pre class="yaml">{answerYaml}</pre>
-			<div class="actions">
-				<button class="primary" onclick={() => onsave(answerYaml)}>回答YAMLを保存</button>
-				<button onclick={() => oncopy(answerYaml)}>コピー</button>
-			</div>
+<div class="pane">
+	<div class="panel-head">
+		<MessageCircleQuestion size={15} strokeWidth={2} />
+		<h2 class="panel-title">回答</h2>
+		{#if result}
+			<button class="btn ghost restart" onclick={onrestart}><RotateCcw size={14} />最初から</button>
 		{/if}
+	</div>
 
-		{#if result.answered.length}
-			<h3>これまでの回答</h3>
-			<ol class="history">
-				{#each result.answered as id, i (id)}
-					<li>
-						<button class="link" onclick={() => onjump(i)} title="この設問に戻る">
-							<span class="q">{byId.get(id)?.label ?? id}</span>
-							<span class="a"><code>{id}</code>: {show(result.values[id])}</span>
-						</button>
-					</li>
-				{/each}
-			</ol>
-		{/if}
-		<button class="restart" onclick={onrestart}>最初からやり直す</button>
-	{/if}
+	<div class="scroll">
+		<div class="content">
+			{#if !schema || errors.length}
+				<div class="notice">
+					<span class="badge warn"><TriangleAlert size={20} /></span>
+					<h3>スキーマに直すところがあります</h3>
+					<p class="hint">左下のスキーマを直すと、ここで回答を試せます。</p>
+					<ul class="errors">
+						{#each errors as p, i (i)}
+							<li>{p.message}</li>
+						{/each}
+					</ul>
+				</div>
+			{:else if !result}
+				<div class="welcome">
+					<span class="badge"><MessageCircleQuestion size={22} /></span>
+					<h3>{schema.title ?? schema.id}</h3>
+					<p class="hint"><code>{schema.id}</code> ・ バージョン <code>{schema.version}</code></p>
+				</div>
+				<form class="card" onsubmit={start}>
+					{#if schema.params.length}
+						<h4 class="section-title">回答の前に</h4>
+						{#each schema.params as p (p.name)}
+							<label class="param">
+								<span class="param-label">{p.label ?? p.name}</span>
+								{#if p.type === 'boolean'}
+									<input
+										type="checkbox"
+										class="switch"
+										checked={paramValue(p.name) === true}
+										onchange={(e) => (overrides[p.name] = e.currentTarget.checked)}
+									/>
+								{:else}
+									<input
+										class="field"
+										type={p.type === 'number' ? 'number' : 'text'}
+										step="any"
+										value={paramValue(p.name) ?? ''}
+										oninput={(e) => {
+											const s = e.currentTarget.value;
+											overrides[p.name] = s === '' ? null : p.type === 'number' ? Number(s) : s;
+										}}
+									/>
+								{/if}
+							</label>
+						{/each}
+					{:else}
+						<p class="hint ready">準備ができたら始めましょう。</p>
+					{/if}
+					<button type="submit" class="btn primary large start"><Play size={16} />回答をはじめる</button>
+				</form>
+			{:else}
+				{#if result.current}
+					<div class="card question">
+						<span class="step">質問 {result.answered.length + 1}</span>
+						{#key result.current.id}
+							<QuestionForm
+								node={result.current}
+								initial={answers[result.current.id] ?? null}
+								canBack={result.answered.length > 0}
+								onnext={(v) => onanswer(result.current!.id, v)}
+								onback={() => onjump(result.answered.length - 1)}
+							/>
+						{/key}
+					</div>
+				{:else}
+					<div class="done">
+						<span class="badge ok"><CircleCheck size={24} /></span>
+						<h3>おつかれさまでした</h3>
+						<p class="hint">すべての質問に回答しました。回答はYAMLとして保存できます。</p>
+					</div>
+					<div class="card">
+						<pre class="yaml">{answerYaml}</pre>
+						<div class="actions">
+							<button class="btn" onclick={() => oncopy(answerYaml)}><Copy size={14} />コピー</button>
+							<button class="btn primary" onclick={() => onsave(answerYaml)}>
+								<Download size={14} />回答を保存
+							</button>
+						</div>
+					</div>
+				{/if}
+
+				{#if result.answered.length}
+					<h4 class="section-title history-title">これまでの回答</h4>
+					<ol class="history">
+						{#each result.answered as id, i (id)}
+							<li>
+								<button onclick={() => onjump(i)} title="この質問に戻って答え直す">
+									<span class="dot"><CircleCheck size={15} /></span>
+									<span class="qa">
+										<span class="q">{byId.get(id)?.label ?? id}</span>
+										<span class="a">{show(result.values[id])}</span>
+									</span>
+									<span class="edit"><Pencil size={13} /></span>
+								</button>
+							</li>
+						{/each}
+					</ol>
+				{/if}
+			{/if}
+		</div>
+	</div>
 </div>
 
 <style>
-	.play {
+	.pane {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+	}
+	.restart {
+		margin-left: auto;
+		height: 28px;
+	}
+	.scroll {
+		flex: 1;
+		min-height: 0;
+		overflow: auto;
+		background: var(--bg);
+	}
+	.content {
 		max-width: 520px;
 		margin: 0 auto;
-		padding: 28px 24px;
+		padding: 22px 20px 32px;
 	}
-	h2 {
-		margin: 0;
-		font-size: 20px;
+	.card {
+		padding: 18px;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--surface);
+		box-shadow: var(--shadow-sm);
+	}
+	.badge {
+		display: grid;
+		place-items: center;
+		width: 44px;
+		height: 44px;
+		margin-bottom: 10px;
+		border-radius: 12px;
+		background: var(--accent-soft);
+		color: var(--accent);
+	}
+	.badge.ok {
+		background: var(--ok-soft);
+		color: var(--ok);
+	}
+	.badge.warn {
+		background: var(--warn-soft);
+		color: var(--warn);
 	}
 	h3 {
-		margin: 32px 0 8px;
-		font-size: 12px;
-		font-weight: 600;
-		color: var(--muted);
+		margin: 0;
+		font-size: 18px;
+		font-weight: 700;
 	}
-	.muted {
+	.hint {
 		margin: 4px 0 0;
-		color: var(--muted);
-		font-size: 13px;
+	}
+	.welcome,
+	.done,
+	.notice {
+		margin-bottom: 16px;
 	}
 	.errors {
-		margin: 16px 0 0;
-		padding-left: 18px;
+		margin: 12px 0 0;
+		padding: 12px 12px 12px 28px;
+		border-radius: var(--radius);
+		background: var(--danger-soft);
 		color: var(--danger);
-		font-size: 13px;
+		font-size: 12px;
+		line-height: 1.7;
 	}
 	.param {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
-		gap: 4px;
-		margin-top: 16px;
-		font-size: 13px;
+		gap: 6px;
+		margin-top: 12px;
 	}
-	.param input:not([type='checkbox']) {
-		width: 100%;
-		padding: 8px 10px;
+	.param .field {
+		height: 36px;
+	}
+	.param-label {
+		color: var(--text-2);
+		font-size: 12.5px;
+	}
+	.ready {
+		margin: 0;
 	}
 	.start {
-		margin-top: 20px;
+		width: 100%;
+		margin-top: 18px;
 	}
-	.progress {
-		margin: 0 0 8px;
-		font-size: 12px;
-		color: var(--muted);
+	.question {
+		padding: 20px;
+	}
+	.step {
+		display: inline-block;
+		margin-bottom: 10px;
+		padding: 2px 10px;
+		border-radius: 999px;
+		background: var(--accent-soft);
+		color: var(--accent);
+		font-size: 11.5px;
+		font-weight: 600;
 	}
 	.yaml {
-		margin: 16px 0;
-		padding: 12px;
+		margin: 0 0 14px;
+		padding: 12px 14px;
 		overflow: auto;
+		border-radius: var(--radius);
 		background: var(--surface-2);
-		border: 1px solid var(--line);
-		border-radius: 6px;
+		font-family: var(--mono);
 		font-size: 12px;
+		line-height: 1.6;
 	}
 	.actions {
 		display: flex;
+		justify-content: flex-end;
 		gap: 8px;
+	}
+	.history-title {
+		margin: 26px 0 8px;
 	}
 	.history {
 		margin: 0;
 		padding: 0;
+		overflow: hidden;
 		list-style: none;
+		border: 1px solid var(--line);
+		border-radius: 12px;
+		background: var(--surface);
+	}
+	.history li + li {
 		border-top: 1px solid var(--line);
 	}
-	.link {
+	.history button {
 		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: 2px;
+		align-items: center;
+		gap: 10px;
 		width: 100%;
-		padding: 8px 4px;
+		padding: 10px 12px;
 		border: none;
-		border-bottom: 1px solid var(--line);
-		border-radius: 0;
 		background: none;
 		text-align: left;
+		cursor: pointer;
 	}
-	.link:hover {
-		background: var(--surface-2);
+	.history button:hover {
+		background: var(--accent-softer);
+	}
+	.dot {
+		display: flex;
+		color: var(--ok);
+	}
+	.qa {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+		line-height: 1.4;
 	}
 	.q {
-		font-size: 12px;
+		overflow: hidden;
 		color: var(--muted);
+		font-size: 11.5px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.a {
 		font-size: 13px;
+		font-weight: 500;
 	}
-	.restart {
-		margin-top: 24px;
+	.edit {
+		display: flex;
+		color: var(--muted);
+		opacity: 0;
+		transition: opacity 0.12s;
+	}
+	.history button:hover .edit {
+		opacity: 1;
 	}
 </style>

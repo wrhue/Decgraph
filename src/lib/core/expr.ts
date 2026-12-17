@@ -190,6 +190,51 @@ export function collectRefs(e: Expr, out: Ref[] = []): Ref[] {
 	return out;
 }
 
+/**
+ * 条件式の中の参照だけを書き換える(文字列リテラルの中は触らない)。
+ * rename が null を返した参照はそのまま残す。
+ */
+export function rewriteRefs(src: string, rename: (ref: Ref) => string | null): string {
+	let out = '';
+	let i = 0;
+	const identAt = (at: number) => /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(at))?.[0] ?? null;
+	while (i < src.length) {
+		const c = src[i];
+		if (c === '"' || c === "'") {
+			let j = i + 1;
+			while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1;
+			out += src.slice(i, j + 1);
+			i = j + 1;
+			continue;
+		}
+		if (src.startsWith('::', i)) {
+			const name = identAt(i + 2);
+			if (name) {
+				out += rename({ kind: 'param', graph: null, name }) ?? `::${name}`;
+				i += 2 + name.length;
+				continue;
+			}
+		}
+		const prev = i > 0 ? src[i - 1] : '';
+		const id = /[A-Za-z0-9_.]/.test(prev) ? null : identAt(i);
+		if (id) {
+			const name = src.startsWith('::', i + id.length) ? identAt(i + id.length + 2) : null;
+			if (name) {
+				const orig = `${id}::${name}`;
+				out += rename({ kind: 'param', graph: id, name }) ?? orig;
+				i += orig.length;
+			} else {
+				out += rename({ kind: 'bare', name: id }) ?? id;
+				i += id.length;
+			}
+			continue;
+		}
+		out += c;
+		i++;
+	}
+	return out;
+}
+
 export interface Scope {
 	/** 今回の経路で通った設問の回答 */
 	answers: Record<string, Value>;

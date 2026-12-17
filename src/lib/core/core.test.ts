@@ -1,12 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { evaluate, ExprError, parseExpr, type Scope } from './expr';
+import { evaluate, ExprError, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
 import { buildAnswerYaml, checkAnswer, initialParams, walk } from './play';
-import { hasErrors, parseSchema } from './schema';
+import { hasErrors, paramUsage, parseSchema } from './schema';
 import type { Value } from './types';
-import { setEdgeWhen, setNodePos } from './yaml-edit';
+import {
+	addParam,
+	removeParam,
+	renameGraph,
+	setEdgeWhen,
+	setGraphField,
+	setNodePos,
+	updateParam
+} from './yaml-edit';
 
 const sample = readFileSync(new URL('../sample.yaml', import.meta.url), 'utf8');
 
@@ -284,5 +292,73 @@ describe('レイアウトとYAML書き戻し', () => {
 		const r = parseSchema(text);
 		expect(r.problems).toEqual([]);
 		expect(r.schema!.edges[2].when).toBe('!(age < 10) && ::region == "JP"');
+	});
+});
+
+describe('パラメーターとグラフ設定のGUI編集', () => {
+	const read = (text: string) => {
+		const r = parseSchema(text);
+		expect(r.problems).toEqual([]);
+		return r.schema!;
+	};
+
+	it('参照の書き換えは文字列リテラルの中を触らない', () => {
+		const src = `region == "region" && ::region != 'x::region' || sample::region == "JP" && regional`;
+		const out = rewriteRefs(src, (r) => (r.name === 'region' ? `${r.kind === 'param' ? `${r.graph ?? ''}::` : ''}area` : null));
+		expect(out).toBe(`area == "region" && ::area != 'x::region' || sample::area == "JP" && regional`);
+	});
+
+	it('パラメーターを追加・削除する', () => {
+		let text = addParam(sample, { name: 'is_member', type: 'boolean', default: false, label: '会員' });
+		let s = read(text);
+		expect(s.params.map((p) => p.name)).toEqual(['region', 'is_member']);
+		expect(s.params[1]).toEqual({ name: 'is_member', type: 'boolean', default: false, label: '会員' });
+		// 同じ名前は追加しない
+		expect(addParam(text, { name: 'region', type: 'text', default: null })).toBe(text);
+		text = removeParam(text, 'is_member');
+		expect(read(text).params.map((p) => p.name)).toEqual(['region']);
+	});
+
+	it('params が無いスキーマでは nodes の前に作り、空になったら消す', () => {
+		const noParams = sample.replace(/params:\n(?: {2}.*\n)+\n/, '').replace(' && ::region == "JP"', '');
+		expect(noParams).not.toContain('params:');
+		const text = addParam(noParams, { name: 'limit', type: 'number', default: 3 });
+		expect(text.indexOf('params:')).toBeLessThan(text.indexOf('nodes:'));
+		expect(read(text).params[0]).toMatchObject({ name: 'limit', type: 'number', default: 3 });
+		expect(removeParam(text, 'limit')).not.toContain('params');
+	});
+
+	it('名前を変えると条件式の参照も追従し、コメントは残る', () => {
+		const text = updateParam(sample, 'region', { name: 'area', type: 'text', default: 'US', label: '地域' });
+		expect(text).toContain('# Decgraph サンプルスキーマ');
+		const s = read(text);
+		expect(s.params).toEqual([{ name: 'area', type: 'text', default: 'US', label: '地域' }]);
+		expect(s.edges[10].when).toBe('plan == "pro" && ::area == "JP"');
+		expect(paramUsage(s, 'area')).toBe(1);
+	});
+
+	it('型と既定値を変える。既定値 null と空の表示名は項目ごと消す', () => {
+		const text = updateParam(sample, 'region', { name: 'region', type: 'number', default: null, label: '' });
+		expect(text).not.toMatch(/default: JP|label: 地域/);
+		expect(parseSchema(text).schema!.params[0]).toMatchObject({ type: 'number', default: null });
+	});
+
+	it('既存の名前への変更はしない', () => {
+		const text = addParam(sample, { name: 'lang', type: 'text', default: 'ja' });
+		expect(updateParam(text, 'lang', { name: 'region', type: 'text', default: 'ja' })).toBe(text);
+	});
+
+	it('グラフ設定: version は文字列のまま、id の変更は 旧id:: の参照も追従', () => {
+		let text = setGraphField(sample, 'version', '1.20');
+		expect(read(text).version).toBe('1.20');
+		text = setGraphField(text, 'strict', true);
+		expect(read(text).strict).toBe(true);
+		text = setGraphField(text, 'title', null);
+		expect(read(text).title).toBeUndefined();
+		text = setEdgeWhen(text, 10, 'sample::region == "JP"');
+		text = renameGraph(text, 'survey');
+		const s = read(text);
+		expect(s.id).toBe('survey');
+		expect(s.edges[10].when).toBe('survey::region == "JP"');
 	});
 });
