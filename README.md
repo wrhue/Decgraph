@@ -1,0 +1,63 @@
+# Decgraph
+
+質問リストを DAG(有向非巡回グラフ)として定義し、上から下へ「再生」して回答を集めるアプリ。
+SvelteKit + TypeScript の SPA で、バックエンドはありません。
+
+## 使い方
+
+```sh
+npm install
+npm run dev
+```
+
+1. **スキーマを用意する。** 右上の「AI用プロンプトをコピー」で仕様プロンプトをコピーし、ChatGPT などにスキーマYAMLを書かせる。
+2. **読み込む。** 「開く」でYAMLファイルを開くか、左下の「スキーマYAML」欄に貼り付ける。左上にグラフが表示される。
+3. **再生する。** 右ペインで「開始」を押し、1問ずつ回答する。通った経路がグラフ上で強調される。
+4. **回答を保存する。** 完了すると回答YAMLが表示され、保存またはコピーできる。
+
+### エディタでできること
+
+- ノードをドラッグすると、位置が `pos: [x, y]` としてYAMLに書き戻される。`pos` が無いノードは自動で上から下に並ぶ。
+- `match` ノードをクリックすると分岐の一覧が開き、条件式を直接書くか「変数・演算子・値」を選んで設定できる。
+- 「保存」(Ctrl+S)は開いたファイルを直接上書きする(Chromium系のみ。他のブラウザではダウンロードになる)。
+- グラフパラメーターは開始フォームで変更でき、URLクエリ(`?region=US`)でも初期値を上書きできる。
+
+## スキーマと回答の形式
+
+スキーマYAMLの仕様は [src/lib/ai-prompt.md](src/lib/ai-prompt.md) にまとめてあります(AIに渡すプロンプトと同じもの)。
+サンプルは [src/lib/sample.yaml](src/lib/sample.yaml)。
+
+回答YAMLは、設問の `id` をキーにしたフラットな形に `_meta` が付きます。通らなかった経路の設問は含まれません。
+
+```yaml
+_meta:
+  schema: sample
+  version: 1.2.0
+  params:
+    region: JP
+  answered_at: 2026-12-17T15:10:34.668Z
+age: 34
+hobbies:
+  - music
+```
+
+## 開発
+
+| コマンド | 内容 |
+| --- | --- |
+| `npm run dev` | 開発サーバー |
+| `npm test` | コアロジックのユニットテスト(Vitest) |
+| `npm run check` | 型チェック |
+| `npm run build` | 静的サイトを `build/` に出力 |
+
+コアロジックは `src/lib/core/` にあり、UIに依存しません。
+
+| ファイル | 役割 |
+| --- | --- |
+| `expr.ts` | 条件式のパースと評価 |
+| `schema.ts` | スキーマYAMLの読み込みと検証 |
+| `play.ts` | 再生時の遷移計算、回答YAMLの生成 |
+| `layout.ts` | 自動レイアウト |
+| `yaml-edit.ts` | GUI操作のYAMLへの書き戻し |
+
+要件の経緯は [docs/hearing-sheets/mvp-dag-questionnaire.md](docs/hearing-sheets/mvp-dag-questionnaire.md) を参照。

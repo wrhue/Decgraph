@@ -1,4 +1,5 @@
 <script lang="ts">
+	import '../app.css';
 	import favicon from '#lib/assets/favicon.svg';
 	import type { LayoutProps } from './$types';
 
@@ -6,6 +7,7 @@
 </script>
 
 <svelte:head>
+	<title>Decgraph</title>
 	<link rel="icon" href={favicon} />
 </svelte:head>
 

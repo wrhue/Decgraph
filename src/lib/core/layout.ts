@@ -7,7 +7,7 @@ export const NODE_H = 58;
 /** ノードの左上座標。pos があればそれを使い、無いノードは上→下の自動レイアウトで置く */
 export function layout(schema: Schema): Record<string, { x: number; y: number }> {
 	const g = new dagre.graphlib.Graph();
-	g.setGraph({ rankdir: 'TB', nodesep: 50, ranksep: 70 });
+	g.setGraph({ rankdir: 'TB', nodesep: 50, ranksep: 50 });
 	g.setDefaultEdgeLabel(() => ({}));
 	for (const n of schema.nodes) g.setNode(n.id, { width: NODE_W, height: NODE_H });
 	for (const e of schema.edges) g.setEdge(e.from, e.to);

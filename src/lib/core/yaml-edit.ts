@@ -4,7 +4,7 @@ import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 function edit(text: string, fn: (doc: Document) => boolean): string {
 	const doc = parseDocument(text);
 	if (doc.errors.length || !fn(doc)) return text;
-	return doc.toString({ lineWidth: 0, flowCollectionPadding: false });
+	return doc.toString({ lineWidth: 0 });
 }
 
 export function setNodePos(text: string, nodeId: string, pos: [number, number]): string {

@@ -212,12 +212,13 @@ export function parseSchema(text: string): ParseResult {
 		err('edges は配列で指定してください');
 	}
 	(Array.isArray(raw.edges) ? raw.edges : []).forEach((e: unknown, i: number) => {
-		const at = { edge: i };
-		if (!isRec(e)) return err(`edges[${i}] がマッピングになっていません`, at);
+		if (!isRec(e)) return err(`edges[${i}] がマッピングになっていません`);
 		const from = String(e.from ?? '');
 		const to = String(e.to ?? '');
-		if (!byId.has(from)) return err(`edges[${i}]: from「${from}」というノードはありません`, at);
-		if (!byId.has(to)) return err(`edges[${i}]: to「${to}」というノードはありません`, at);
+		if (!byId.has(from)) return err(`edges[${i}]: from「${from}」というノードはありません`);
+		if (!byId.has(to)) return err(`edges[${i}]: to「${to}」というノードはありません`);
+		// グラフ上で、線と出どころのノードの両方に印を付ける
+		const at = { edge: i, node: from };
 		const when = isScalarValue(e.when) ? String(e.when).trim() : undefined;
 		const edge: EdgeDef = { index: i, from, to, when, isElse: when === 'else' };
 		const name = `${from} → ${to}`;
