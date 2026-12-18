@@ -3,7 +3,7 @@ import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { calc, evaluate, ExprError, fillTemplate, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
-import { breakdown, buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk } from './play';
+import { breakdown, buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk, walkForm } from './play';
 import { hasErrors, parseSchema, refUsers, scopeAt } from './schema';
 import type { Value } from './types';
 import { appendTest, parseTests, runTest } from './testcase';
@@ -1161,5 +1161,52 @@ edges:
 		expect(s.noQuestions).toBe(true);
 		expect(s.questions).toEqual([]);
 		expect(s.vars.find((v) => v.def.name === 'other')!.writers).toEqual(['bump']);
+	});
+});
+
+describe('walkForm(一画面で答える)', () => {
+	const yaml = `
+id: f
+version: '1'
+nodes:
+  - { id: s, type: start }
+  - { id: kind, type: question, answer: select, options: [{ value: a, label: A }, { value: b, label: B }] }
+  - { id: m, type: match }
+  - { id: age, type: question, answer: number, min: 0 }
+  - { id: memo, type: question, answer: text, required: false }
+  - { id: ra, type: result, label: 'A です' }
+  - { id: rb, type: result, label: 'B です' }
+edges:
+  - { from: s, to: kind }
+  - { from: kind, to: m }
+  - { from: m, to: age, when: 'kind == "a"' }
+  - { from: m, to: rb, when: else }
+  - { from: age, to: memo }
+  - { from: memo, to: ra }
+`;
+	const schema = parseSchema(yaml).schema!;
+	const run = (answers: Record<string, Value>) => walkForm(schema, {}, answers);
+	it('答えの無い最初の必須設問で止まる', () => {
+		expect(run({}).current?.id).toBe('kind');
+		expect(run({ kind: 'a' }).current?.id).toBe('age');
+	});
+	it('分岐が決まると、その先の設問だけが並ぶ', () => {
+		const r = run({ kind: 'b', age: 20 });
+		expect(r.answered).toEqual(['kind']);
+		expect(r.outcome?.id).toBe('rb');
+	});
+	it('任意の設問は空でも通り抜けて判定まで進む', () => {
+		const r = run({ kind: 'a', age: 20 });
+		expect(r.answered).toEqual(['kind', 'age', 'memo']);
+		expect(r.outcome?.id).toBe('ra');
+	});
+	it('入力チェックに通らない設問で止まる', () => {
+		const r = run({ kind: 'a', age: -1 });
+		expect(r.current?.id).toBe('age');
+		expect(r.outcome).toBeNull();
+	});
+	it('一問ずつで全部答えたときと同じ結果になる', () => {
+		const answers = { kind: 'a', age: 20, memo: 'x' };
+		expect(run(answers)).toEqual(walk(schema, {}, answers, 3));
 	});
 });

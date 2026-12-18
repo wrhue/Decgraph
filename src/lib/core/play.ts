@@ -2,6 +2,9 @@ import { stringify } from 'yaml';
 import { calc, evaluate, fillTemplate, type Scope } from './expr';
 import type { NodeDef, ParamDef, Scalar, Schema, Value } from './types';
 
+/** 回答のしかた。form は一画面に並べる、step は1問ずつ「次へ」で進む */
+export type AnswerMode = 'form' | 'step';
+
 export interface WalkResult {
 	/** 通ったノードid(start / match も含む)。出題中のノードが末尾 */
 	visited: string[];
@@ -106,6 +109,24 @@ export function walk(
 		node = byId.get(edge.to);
 	}
 	return res;
+}
+
+/**
+ * 一画面で答えるときの進み方。答えの決まっている設問は通り抜け、
+ * 必須なのに空の設問か、入力チェックに通らない設問で止まる(任意の設問は空でも通り抜ける)。
+ */
+export function walkForm(
+	schema: Schema,
+	params: Record<string, Value>,
+	answers: Record<string, Value>,
+	today?: string
+): WalkResult {
+	for (let step = 0; ; step++) {
+		const r = walk(schema, params, answers, step, today);
+		if (!r.current || checkAnswer(r.current, normalizeAnswer(answers[r.current.id])) !== null) return r;
+		// 設問の数より多くは進めない(閉路は検証で弾いているが念のため)
+		if (step > schema.nodes.length) return r;
+	}
 }
 
 /** 判定の文(label / description)の {{ 式 }} を、たどり着いた時点の回答・変数で埋める */

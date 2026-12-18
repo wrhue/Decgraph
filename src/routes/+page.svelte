@@ -31,7 +31,7 @@
 	import { AI_PROMPTS } from '#lib/prompts/index.ts';
 	import Graph from '#lib/components/Graph.svelte';
 	import PlayPane from '#lib/components/PlayPane.svelte';
-	import { walk } from '#lib/core/play.ts';
+	import { walk, walkForm, type AnswerMode } from '#lib/core/play.ts';
 	import { hasErrors, parseSchema, refUsers, type NamedRef } from '#lib/core/schema.ts';
 	import type { Value } from '#lib/core/types.ts';
 	import {
@@ -120,7 +120,19 @@
 	let yamlFull = $state(false);
 	function toggleYamlMax() {
 		yamlFull = !yamlFull;
-		if (yamlFull) layout.yamlOpen = true;
+		if (yamlFull) {
+			layout.yamlOpen = true;
+			playFull = false;
+		}
+	}
+	/** 回答ページだけを表示している(図・YAML・回答YAMLを隠す。保存はしない一時的な表示) */
+	let playFull = $state(false);
+	function togglePlayFull() {
+		playFull = !playFull;
+		if (playFull) {
+			layout.playerOpen = true;
+			yamlFull = false;
+		}
 	}
 
 	// --- 実際に測ったペーンの大きさ
@@ -232,9 +244,24 @@
 	let params = $state.raw<Record<string, Value>>({});
 	let answers = $state<Record<string, Value>>({});
 	let step = $state(0);
-	const result = $derived(
-		schema && started && !hasErrors(problems) ? walk(schema, params, answers, step) : null
+	/** 回答のしかた。一画面(form)が既定 */
+	const ANSWER_MODE_STORE = 'decgraph.answer-mode';
+	let answerMode = $state<AnswerMode>(
+		typeof localStorage !== 'undefined' && localStorage.getItem(ANSWER_MODE_STORE) === 'step' ? 'step' : 'form'
 	);
+	$effect(() => localStorage.setItem(ANSWER_MODE_STORE, answerMode));
+	const result = $derived(
+		schema && started && !hasErrors(problems)
+			? answerMode === 'form'
+				? walkForm(schema, params, answers)
+				: walk(schema, params, answers, step)
+			: null
+	);
+	function setAnswerMode(m: AnswerMode) {
+		// 一問ずつに切り替えるときは、一画面で止まっていた設問から続ける
+		if (m === 'step' && answerMode === 'form') step = result?.answered.length ?? 0;
+		answerMode = m;
+	}
 
 	function restart() {
 		started = false;
@@ -358,6 +385,7 @@
 			if (showMenu || showTemplates || showPrompt) showMenu = showTemplates = showPrompt = false;
 			// エディタの検索パネルなどが Esc を使ったときは戻さない
 			else if (yamlFull && !appPage && !e.defaultPrevented) yamlFull = false;
+			else if (playFull && !appPage && !e.defaultPrevented) playFull = false;
 			else if (spotlight && !appPage) spotlight = null;
 		}
 		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -529,7 +557,7 @@
 		<AppPage page={appPage} onclose={() => (appPage = null)} />
 	{/if}
 
-	<main style:--side-w="{sideW}px" style:--player-w="{playerColW}px" class:yaml-max={yamlFull}>
+	<main style:--side-w="{sideW}px" style:--player-w="{playerColW}px" class:yaml-max={yamlFull} class:play-max={playFull && mode !== 'test'}>
 		<!-- フロー図は main 全体に敷き、各ペーンはすりガラスで上に重ねる -->
 		<div class="canvas">
 			{#if schema}
@@ -751,8 +779,12 @@
 					}}
 					onanswer={(id, value) => {
 						answers[id] = value;
-						step = (result?.answered.length ?? 0) + 1;
+						if (answerMode === 'step') step = (result?.answered.length ?? 0) + 1;
 					}}
+					mode={answerMode}
+					onmode={setAnswerMode}
+					full={playFull}
+					onfull={togglePlayFull}
 					onjump={(n) => (step = n)}
 					onrestart={restart}
 					onsave={saveAnswers}
@@ -1119,6 +1151,21 @@
 	}
 	main.yaml-max .source :global(.cm-editor) {
 		font-size: 14px;
+	}
+
+	/* 回答ページだけを表示: 図と左のペーン・YAMLを隠し、回答のペーンで本体を埋める */
+	main.play-max {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	main.play-max > :global(:not(.player)) {
+		display: none;
+	}
+	main.play-max .player {
+		border-left: none;
+		background: var(--canvas);
+	}
+	main.play-max .player > :global(:not(.player-body)) {
+		display: none;
 	}
 
 	/* ---------------- スキーマ */

@@ -9,13 +9,26 @@
 	import Play from '@lucide/svelte/icons/play';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import { breakdown, buildAnswerYaml, initialParams, outcomeText, type WalkResult } from '#lib/core/play.ts';
+	import {
+		breakdown,
+		buildAnswerYaml,
+		checkAnswer,
+		initialParams,
+		isEmpty,
+		outcomeText,
+		type AnswerMode,
+		type WalkResult
+	} from '#lib/core/play.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import ListPlus from '@lucide/svelte/icons/list-plus';
 	import Zap from '@lucide/svelte/icons/zap';
 	import AnswerYaml from './AnswerYaml.svelte';
 	import QuestionForm from './QuestionForm.svelte';
+	import AnswerField from './AnswerField.svelte';
+	import Maximize2 from '@lucide/svelte/icons/maximize-2';
+	import Minimize2 from '@lucide/svelte/icons/minimize-2';
+	import { fly } from 'svelte/transition';
 
 	let {
 		schema,
@@ -30,7 +43,11 @@
 		onsave,
 		oncopy,
 		oncollapse,
-		onaddtest
+		onaddtest,
+		mode,
+		onmode,
+		full = false,
+		onfull
 	}: {
 		schema: Schema | null;
 		problems: Problem[];
@@ -51,7 +68,37 @@
 		oncollapse?: () => void;
 		/** 回答し終えた結果を、テストケースYAMLに足す */
 		onaddtest?: () => void;
+		/** 一画面(form)か、一問ずつ(step)か */
+		mode: AnswerMode;
+		onmode: (mode: AnswerMode) => void;
+		/** 回答ページだけを表示しているか */
+		full?: boolean;
+		/** 回答ページだけの表示を切り替える。渡されたときだけボタンを出す */
+		onfull?: () => void;
 	} = $props();
+
+	/** 一画面で並べる設問: 答えの決まった設問と、止まっている設問 */
+	const formIds = $derived(result ? [...result.answered, ...(result.current ? [result.current.id] : [])] : []);
+	/** 止まっている設問の入力チェック。空のときは出さない(まだ答えていないだけ) */
+	const currentError = $derived.by(() => {
+		const q = result?.current;
+		if (!q || isEmpty(answers[q.id])) return null;
+		return checkAnswer(q, answers[q.id] ?? null);
+	});
+
+	// 新しく現れた設問(や判定)が見えるように、ゆるくスクロールする
+	let scroller = $state<HTMLElement>();
+	let lastCount = 0;
+	$effect(() => {
+		const count = formIds.length + (result && !result.current ? 1 : 0);
+		const grew = count > lastCount;
+		lastCount = count;
+		if (!grew || mode !== 'form' || !scroller) return;
+		const target = result?.current
+			? scroller.querySelector(`[data-question="${result.current.id}"]`)
+			: scroller.querySelector('.outcome, .done');
+		requestAnimationFrame(() => target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+	});
 
 	const errors = $derived(problems.filter((p) => p.level === 'error'));
 
@@ -87,22 +134,97 @@
 	}
 </script>
 
-<div class="pane">
+{#snippet finish(result: WalkResult)}
+	{#if schema}
+		{#if result.outcome}
+			<div class="outcome">
+				<span class="eyebrow"><BadgeCheck size={15} />判定結果</span>
+				<h3>{outcomeText(schema, params, result, result.outcome.label)}</h3>
+				{#if result.interruptedBy}
+					<p class="interrupted">
+						<Zap size={13} />割り込み「{byId.get(result.interruptedBy)?.label ?? result.interruptedBy}」により、残りの質問を省いて判定しました
+					</p>
+				{/if}
+				{#if result.outcome.description}
+					<p class="outcome-desc">{outcomeText(schema, params, result, result.outcome.description)}</p>
+				{/if}
+				{#each details as d (d.var)}
+					<table class="breakdown">
+						<caption>{d.label}の内訳</caption>
+						<tbody>
+							{#each d.rows as r, i (i)}
+								<tr class:minus={r.delta < 0}><th>{r.label}</th><td>{num(r.delta, true)}</td></tr>
+							{/each}
+						</tbody>
+						<tfoot>
+							<tr><th>合計</th><td>{num(d.total)}</td></tr>
+						</tfoot>
+					</table>
+				{/each}
+				{#if !full}<code class="outcome-id">{result.outcome.id}</code>{/if}
+			</div>
+		{:else}
+			<div class="done">
+				<span class="badge ok"><CircleCheck size={24} /></span>
+				<h3>おつかれさまでした</h3>
+				<p class="hint">すべての質問に回答しました。回答はYAMLとして保存できます。</p>
+			</div>
+		{/if}
+		{#if onaddtest && !full}
+			<button class="btn ghost add-test" onclick={onaddtest} title="この回答と結果を、テストケースYAMLの末尾に足します">
+				<ListPlus size={15} />この回答をテストケースに追加
+			</button>
+		{/if}
+	{/if}
+{/snippet}
+
+<div class="pane" class:full>
 	<div class="panel-head">
 		<MessageCircleQuestion size={15} strokeWidth={2} />
 		<h2 class="panel-title">回答</h2>
-		{#if result}
-			<button class="btn ghost restart" onclick={onrestart}><RotateCcw size={14} />最初から</button>
-		{/if}
-		{#if oncollapse}
+		<div class="head-tools">
+			<div class="modes" role="radiogroup" aria-label="回答のしかた">
+				<button
+					role="radio"
+					aria-checked={mode === 'form'}
+					class:on={mode === 'form'}
+					onclick={() => onmode('form')}
+					title="質問を一画面に並べ、答えに応じて先の質問が現れます"
+				>一画面</button>
+				<button
+					role="radio"
+					aria-checked={mode === 'step'}
+					class:on={mode === 'step'}
+					onclick={() => onmode('step')}
+					title="質問を1問ずつ出し、「次へ」で進みます"
+				>一問ずつ</button>
+			</div>
+			{#if result}
+				<button class="btn ghost icon tool" onclick={onrestart} title="最初から" aria-label="最初から">
+					<RotateCcw size={14} />
+				</button>
+			{/if}
+			{#if onfull}
+				<button
+					class="btn ghost icon tool"
+					onclick={onfull}
+					title={full ? '元の表示に戻す(Esc)' : '回答ページだけを表示'}
+					aria-label={full ? '元の表示に戻す' : '回答ページだけを表示'}
+					aria-pressed={full}
+				>
+					{#if full}<Minimize2 size={14} />{:else}<Maximize2 size={14} />{/if}
+				</button>
+			{/if}
+		</div>
+		{#if oncollapse && !full}
 			<button class="btn ghost icon collapse" onclick={oncollapse} title="回答ペーンを畳む" aria-label="回答ペーンを畳む">
 				<PanelRightClose size={15} />
 			</button>
 		{/if}
 	</div>
 
-	<div class="scroll">
-		<div class="content">
+	<div class="scroll" bind:this={scroller}>
+		<div class="content" class:wide={full}>
 			{#if !schema || errors.length}
 				<div class="notice">
 					<span class="badge warn"><TriangleAlert size={20} /></span>
@@ -152,6 +274,27 @@
 					{/if}
 					<button type="submit" class="btn primary large start"><Play size={16} />回答をはじめる</button>
 				</form>
+			{:else if mode === 'form'}
+				<div class="form">
+					{#each formIds as id, i (id)}
+						{@const node = byId.get(id)}
+						{#if node}
+							<div in:fly={{ y: 8, duration: 180 }}>
+								<AnswerField
+									{node}
+									no={i + 1}
+									value={answers[id]}
+									waiting={result.current?.id === id}
+									error={result.current?.id === id ? currentError : null}
+									onchange={(v) => onanswer(id, v)}
+								/>
+							</div>
+						{/if}
+					{/each}
+				</div>
+				{#if !result.current}
+					<div class="form-finish" in:fly={{ y: 8, duration: 200 }}>{@render finish(result)}</div>
+				{/if}
 			{:else}
 				{#if result.current}
 					<div class="card question">
@@ -167,45 +310,7 @@
 						{/key}
 					</div>
 				{:else}
-					{#if result.outcome}
-						<div class="outcome">
-							<span class="eyebrow"><BadgeCheck size={15} />判定結果</span>
-							<h3>{outcomeText(schema, params, result, result.outcome.label)}</h3>
-							{#if result.interruptedBy}
-								<p class="interrupted">
-									<Zap size={13} />割り込み「{byId.get(result.interruptedBy)?.label ?? result.interruptedBy}」により、残りの質問を省いて判定しました
-								</p>
-							{/if}
-							{#if result.outcome.description}
-								<p class="outcome-desc">{outcomeText(schema, params, result, result.outcome.description)}</p>
-							{/if}
-							{#each details as d (d.var)}
-								<table class="breakdown">
-									<caption>{d.label}の内訳</caption>
-									<tbody>
-										{#each d.rows as r, i (i)}
-											<tr class:minus={r.delta < 0}><th>{r.label}</th><td>{num(r.delta, true)}</td></tr>
-										{/each}
-									</tbody>
-									<tfoot>
-										<tr><th>合計</th><td>{num(d.total)}</td></tr>
-									</tfoot>
-								</table>
-							{/each}
-							<code class="outcome-id">{result.outcome.id}</code>
-						</div>
-					{:else}
-						<div class="done">
-							<span class="badge ok"><CircleCheck size={24} /></span>
-							<h3>おつかれさまでした</h3>
-							<p class="hint">すべての質問に回答しました。回答はYAMLとして保存できます。</p>
-						</div>
-					{/if}
-					{#if onaddtest}
-						<button class="btn ghost add-test" onclick={onaddtest} title="この回答と結果を、テストケースYAMLの末尾に足します">
-							<ListPlus size={15} />この回答をテストケースに追加
-						</button>
-					{/if}
+					{@render finish(result)}
 				{/if}
 
 				{#if result.answered.length}
@@ -229,7 +334,7 @@
 		</div>
 	</div>
 
-	<section class="dock">
+	<section class="dock" hidden={full}>
 		<div class="dock-head">
 			<FileCode size={14} strokeWidth={2} />
 			<h3 class="dock-title">回答YAML</h3>
@@ -260,18 +365,48 @@
 		height: 100%;
 		min-height: 0;
 	}
-	.restart {
+	.head-tools {
+		display: flex;
+		align-items: center;
+		gap: 2px;
 		margin-left: auto;
+	}
+	.modes {
+		display: flex;
+		margin-right: 4px;
+		padding: 2px;
+		border-radius: 8px;
+		background: var(--surface-2);
+	}
+	.modes button {
+		height: 24px;
+		padding: 0 9px;
+		border: none;
+		border-radius: 6px;
+		background: none;
+		color: var(--muted);
+		font: inherit;
+		font-size: 11.5px;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.modes button:hover {
+		color: var(--text);
+	}
+	.modes button.on {
+		background: var(--surface);
+		color: var(--accent);
+		box-shadow: var(--shadow-sm);
+	}
+	.tool {
+		width: 28px;
 		height: 28px;
+		color: var(--muted);
 	}
 	.collapse {
 		width: 28px;
 		height: 28px;
 		color: var(--muted);
-	}
-	/* 「最初から」が無いときは、畳むボタンを右端に寄せる */
-	.panel-title + .collapse {
-		margin-left: auto;
 	}
 	.scroll {
 		flex: 1;
@@ -282,6 +417,22 @@
 		max-width: 520px;
 		margin: 0 auto;
 		padding: 22px 20px 32px;
+	}
+	/* 回答ページだけを表示しているときは、ページらしく広めに */
+	.content.wide {
+		max-width: 680px;
+		padding-top: 36px;
+	}
+	.form {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+	}
+	.form-finish {
+		margin-top: 18px;
+	}
+	.dock[hidden] {
+		display: none;
 	}
 	.card {
 		padding: 18px;
