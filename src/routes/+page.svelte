@@ -11,6 +11,8 @@
 	import AppPage from '#lib/components/AppPage.svelte';
 	import PanelBottomClose from '@lucide/svelte/icons/panel-bottom-close';
 	import PanelBottomOpen from '@lucide/svelte/icons/panel-bottom-open';
+	import Maximize2 from '@lucide/svelte/icons/maximize-2';
+	import Minimize2 from '@lucide/svelte/icons/minimize-2';
 	import PanelLeftOpen from '@lucide/svelte/icons/panel-left-open';
 	import PanelRightOpen from '@lucide/svelte/icons/panel-right-open';
 	import Resizer from '#lib/components/Resizer.svelte';
@@ -104,6 +106,13 @@
 		selectedNode = id;
 		focus = { ids: [id], seq: ++seq };
 		revealNode(id);
+	}
+
+	/** YAMLのペーンを最大化して、図と左右のペーンを隠している(保存はしない一時的な表示) */
+	let yamlFull = $state(false);
+	function toggleYamlMax() {
+		yamlFull = !yamlFull;
+		if (yamlFull) layout.yamlOpen = true;
 	}
 
 	// --- 実際に測ったペーンの大きさ
@@ -339,6 +348,8 @@
 	onkeydown={(e) => {
 		if (e.key === 'Escape') {
 			if (showMenu || showTemplates || showPrompt) showMenu = showTemplates = showPrompt = false;
+			// エディタの検索パネルなどが Esc を使ったときは戻さない
+			else if (yamlFull && !appPage && !e.defaultPrevented) yamlFull = false;
 			else if (spotlight && !appPage) spotlight = null;
 		}
 		if ((e.ctrlKey || e.metaKey) && e.key === 's') {
@@ -482,7 +493,7 @@
 		<AppPage page={appPage} onclose={() => (appPage = null)} />
 	{/if}
 
-	<main style:--side-w="{sideW}px" style:--player-w="{playerColW}px">
+	<main style:--side-w="{sideW}px" style:--player-w="{playerColW}px" class:yaml-max={yamlFull}>
 		<!-- フロー図は main 全体に敷き、各ペーンはすりガラスで上に重ねる -->
 		<div class="canvas">
 			{#if schema}
@@ -575,10 +586,10 @@
 			<div
 				class="panel source glass"
 				class:open={layout.yamlOpen}
-				style:height={layout.yamlOpen ? `${Math.min(layout.yaml, yamlMax())}px` : null}
+				style:height={layout.yamlOpen && !yamlFull ? `${Math.min(layout.yaml, yamlMax())}px` : null}
 				bind:clientHeight={sourceH}
 			>
-				{#if layout.yamlOpen}
+				{#if layout.yamlOpen && !yamlFull}
 					<Resizer
 						edge="top"
 						bind:value={layout.yaml}
@@ -619,12 +630,23 @@
 					{/if}
 					<button
 						class="btn ghost icon pane-toggle"
+						onclick={toggleYamlMax}
+						title={yamlFull ? '元の大きさに戻す(Esc)' : 'YAMLを最大化'}
+						aria-label={yamlFull ? '元の大きさに戻す' : 'YAMLを最大化'}
+						aria-pressed={yamlFull}
+					>
+						{#if yamlFull}<Minimize2 size={15} />{:else}<Maximize2 size={15} />{/if}
+					</button>
+					{#if !yamlFull}
+					<button
+						class="btn ghost icon pane-toggle"
 						onclick={() => (layout.yamlOpen = !layout.yamlOpen)}
 						title={layout.yamlOpen ? 'スキーマYAMLを畳む' : 'スキーマYAMLを開く'}
 						aria-label={layout.yamlOpen ? 'スキーマYAMLを畳む' : 'スキーマYAMLを開く'}
 					>
 						{#if layout.yamlOpen}<PanelBottomClose size={15} />{:else}<PanelBottomOpen size={15} />{/if}
 					</button>
+					{/if}
 				</div>
 				{#if mode === 'test'}
 					{#if testParsed.problems.length}
@@ -1005,6 +1027,25 @@
 	.empty p {
 		margin: 0;
 		line-height: 1.7;
+	}
+
+	/* YAMLの最大化: 図と左右のペーンを隠し、YAMLのペーンだけで本体を埋める */
+	main.yaml-max {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	main.yaml-max > :global(:not(.editor)) {
+		display: none;
+	}
+	main.yaml-max .graph-panel {
+		display: none;
+	}
+	main.yaml-max .source {
+		flex: 1;
+		border-top: none;
+		background: var(--surface, var(--canvas));
+	}
+	main.yaml-max .source :global(.cm-editor) {
+		font-size: 14px;
 	}
 
 	/* ---------------- スキーマ */
