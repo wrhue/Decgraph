@@ -77,14 +77,16 @@
 		onfull?: () => void;
 	} = $props();
 
-	/** 一画面で並べる設問: 答えの決まった設問と、止まっている設問 */
-	const formIds = $derived(result ? [...result.answered, ...(result.current ? [result.current.id] : [])] : []);
-	/** 止まっている設問の入力チェック。空のときは出さない(まだ答えていないだけ) */
-	const currentError = $derived.by(() => {
-		const q = result?.current;
-		if (!q || isEmpty(answers[q.id])) return null;
-		return checkAnswer(q, answers[q.id] ?? null);
-	});
+	/** 一画面で並べる設問: 決まらない分岐の手前までに通った設問(答えの無いものも含む) */
+	const formIds = $derived(result?.answered ?? []);
+	/** 入力チェックのメッセージ。空の設問には出さない(まだ答えていないだけ) */
+	function fieldError(id: string): string | null {
+		const q = byId.get(id);
+		if (!q || !result?.pending.includes(id) || isEmpty(answers[id])) return null;
+		return checkAnswer(q, answers[id] ?? null);
+	}
+	/** 答えの入っている設問の数 */
+	const filled = $derived(result ? result.answered.filter((id) => !isEmpty(result.values[id])).length : 0);
 
 	// 新しく現れた設問(や判定)が見えるように、ゆるくスクロールする
 	let scroller = $state<HTMLElement>();
@@ -92,11 +94,14 @@
 	$effect(() => {
 		const count = formIds.length + (result && !result.current ? 1 : 0);
 		const grew = count > lastCount;
+		const from = lastCount;
 		lastCount = count;
-		if (!grew || mode !== 'form' || !scroller) return;
-		const target = result?.current
-			? scroller.querySelector(`[data-question="${result.current.id}"]`)
-			: scroller.querySelector('.outcome, .done');
+		if (!grew || mode !== 'form' || !scroller || from === 0) return;
+		// 新しく現れた最初の設問か、判定
+		const target =
+			from < formIds.length
+				? scroller.querySelector(`[data-question="${formIds[from]}"]`)
+				: scroller.querySelector('.outcome, .done');
 		requestAnimationFrame(() => target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
 	});
 
@@ -285,7 +290,7 @@
 									no={i + 1}
 									value={answers[id]}
 									waiting={result.current?.id === id}
-									error={result.current?.id === id ? currentError : null}
+									error={fieldError(id)}
 									onchange={(v) => onanswer(id, v)}
 								/>
 							</div>
@@ -339,7 +344,7 @@
 			<FileCode size={14} strokeWidth={2} />
 			<h3 class="dock-title">回答YAML</h3>
 			{#if result}
-				<span class="chip">{result.answered.length} 件{finished ? '・完了' : ''}</span>
+				<span class="chip">{mode === 'form' ? filled : result.answered.length} 件{finished ? '・完了' : ''}</span>
 				<div class="dock-actions">
 					<button class="btn ghost" onclick={() => oncopy(answerYaml)}><Copy size={13} />コピー</button>
 					<button class="btn {finished ? 'primary' : 'ghost'}" onclick={() => onsave(answerYaml)}>

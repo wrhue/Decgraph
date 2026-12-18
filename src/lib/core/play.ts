@@ -1,6 +1,6 @@
 import { stringify } from 'yaml';
-import { calc, evaluate, fillTemplate, type Scope } from './expr';
-import type { NodeDef, ParamDef, Scalar, Schema, Value } from './types';
+import { calc, collectRefs, evaluate, fillTemplate, type Expr, type Scope } from './expr';
+import type { EdgeDef, NodeDef, ParamDef, Scalar, Schema, Value } from './types';
 
 /** 回答のしかた。form は一画面に並べる、step は1問ずつ「次へ」で進む */
 export type AnswerMode = 'form' | 'step';
@@ -24,6 +24,8 @@ export interface WalkResult {
 	interruptedBy: string | null;
 	/** 通った加算ノードと、そこで変数を増やした量(通った順)。判定結果の内訳に使う */
 	steps: { node: string; var: string; delta: number; /** 式が数値にならず、何もしなかった */ skipped?: boolean }[];
+	/** 一画面(walkForm)のときだけ使う。通った設問のうち、まだ答えが決まっていない(必須で空・入力チェックに通らない)もの */
+	pending: string[];
 }
 
 /** 式から `設問id.データ名` で読む、選択肢の data の表 */
@@ -48,6 +50,32 @@ export function walk(
 	/** today() の返す日付を固定する(テスト用) */
 	today?: string
 ): WalkResult {
+	return run(schema, params, answers, step, today);
+}
+
+/**
+ * 一画面で答えるときの進み方。設問は答えが無くても通り抜け、
+ * 「まだ決まっていない設問」(必須なのに空・入力チェックに通らない)を読む分岐や加算に来たところで止まる。
+ * 分岐が決まらない限り、その先の設問は出さない。決まっていない設問が残るうちは判定も出さない。
+ * 止まったときの current は、決まっていない設問のうち最初のもの。
+ */
+export function walkForm(
+	schema: Schema,
+	params: Record<string, Value>,
+	answers: Record<string, Value>,
+	today?: string
+): WalkResult {
+	return run(schema, params, answers, 'form', today);
+}
+
+function run(
+	schema: Schema,
+	params: Record<string, Value>,
+	answers: Record<string, Value>,
+	step: number | 'form',
+	today?: string
+): WalkResult {
+	const form = step === 'form';
 	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
 	const nodeIds = new Set(byId.keys());
 	const options = optionData(schema);
@@ -61,27 +89,39 @@ export function walk(
 		outcome: null,
 		vars: Object.fromEntries(schema.vars.map((v) => [v.name, v.default])),
 		interruptedBy: null,
-		steps: []
+		steps: [],
+		pending: []
 	};
 	const interrupts = schema.nodes.filter((n) => n.type === 'interrupt' && n.expr);
+	/** 式が、まだ決まっていない設問を読むか */
+	const undecided = (e: Expr | undefined) =>
+		!!e && res.pending.length > 0 && collectRefs(e).some((r) => r.kind === 'bare' && res.pending.includes(r.name));
+	/** 一画面で、これ以上先へ進めないところ。最初の決まっていない設問を current にする */
+	const stop = () => {
+		res.current = byId.get(res.pending[0]) ?? null;
+		return res;
+	};
 
 	let node = schema.nodes.find((n) => n.type === 'start');
 	// 検証済みのスキーマに閉路は無いが、念のため上限を置く(割り込みで1回跳ぶぶん余裕を持たせる)
 	for (let guard = 0; node && guard <= schema.nodes.length * 2; guard++) {
 		res.visited.push(node.id);
 		if (node.type === 'result') {
+			if (form && res.pending.length) return stop();
 			res.outcome = node;
 			return res;
 		}
 		if (node.type === 'question') {
-			if (res.answered.length >= step) {
+			if (!form && res.answered.length >= step) {
 				res.current = node;
 				return res;
 			}
 			res.answered.push(node.id);
 			res.values[node.id] = answers[node.id] ?? null;
+			if (form && checkAnswer(node, normalizeAnswer(answers[node.id])) !== null) res.pending.push(node.id);
 		}
 		if (node.type === 'count' && node.var) {
+			if (form && undecided(node.byExpr)) return stop();
 			const old = res.vars[node.var] ?? 0;
 			const v = node.byExpr ? calc(node.byExpr, scope(res.values)) : (node.by ?? 1);
 			// 数値にならなかった(未回答の値を含むなど)ときは、変数をそのままにする
@@ -100,33 +140,23 @@ export function walk(
 			}
 		}
 		const outs = schema.edges.filter((e) => e.from === node!.id);
-		const edge =
-			node.type === 'match'
-				? outs.find((e) => e.isElse || (e.expr && evaluate(e.expr, scope(res.values))))
-				: outs[0];
+		let edge: EdgeDef | undefined;
+		if (node.type !== 'match') edge = outs[0];
+		else {
+			// 枝は上から順に調べる。決まっていない設問を読む枝まで来たら、どちらへ進むか決められない
+			for (const e of outs) {
+				if (form && undecided(e.expr)) return stop();
+				if (e.isElse || (e.expr && evaluate(e.expr, scope(res.values)))) {
+					edge = e;
+					break;
+				}
+			}
+		}
 		if (!edge) break;
 		res.takenEdges.push(edge.index);
 		node = byId.get(edge.to);
 	}
-	return res;
-}
-
-/**
- * 一画面で答えるときの進み方。答えの決まっている設問は通り抜け、
- * 必須なのに空の設問か、入力チェックに通らない設問で止まる(任意の設問は空でも通り抜ける)。
- */
-export function walkForm(
-	schema: Schema,
-	params: Record<string, Value>,
-	answers: Record<string, Value>,
-	today?: string
-): WalkResult {
-	for (let step = 0; ; step++) {
-		const r = walk(schema, params, answers, step, today);
-		if (!r.current || checkAnswer(r.current, normalizeAnswer(answers[r.current.id])) !== null) return r;
-		// 設問の数より多くは進めない(閉路は検証で弾いているが念のため)
-		if (step > schema.nodes.length) return r;
-	}
+	return form && res.pending.length ? stop() : res;
 }
 
 /** 判定の文(label / description)の {{ 式 }} を、たどり着いた時点の回答・変数で埋める */

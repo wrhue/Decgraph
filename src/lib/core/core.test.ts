@@ -1186,9 +1186,17 @@ edges:
 `;
 	const schema = parseSchema(yaml).schema!;
 	const run = (answers: Record<string, Value>) => walkForm(schema, {}, answers);
-	it('答えの無い最初の必須設問で止まる', () => {
-		expect(run({}).current?.id).toBe('kind');
-		expect(run({ kind: 'a' }).current?.id).toBe('age');
+	it('決まっていない設問を読む分岐で止まり、その先は出さない', () => {
+		const r = run({});
+		expect(r.current?.id).toBe('kind');
+		expect(r.answered).toEqual(['kind']);
+		expect(r.pending).toEqual(['kind']);
+	});
+	it('分岐が読まない必須の設問が空でも、先の設問は出る。判定は全部決まるまで出さない', () => {
+		const r = run({ kind: 'a' });
+		expect(r.answered).toEqual(['kind', 'age', 'memo']);
+		expect(r.current?.id).toBe('age');
+		expect(r.outcome).toBeNull();
 	});
 	it('分岐が決まると、その先の設問だけが並ぶ', () => {
 		const r = run({ kind: 'b', age: 20 });
@@ -1208,5 +1216,43 @@ edges:
 	it('一問ずつで全部答えたときと同じ結果になる', () => {
 		const answers = { kind: 'a', age: 20, memo: 'x' };
 		expect(run(answers)).toEqual(walk(schema, {}, answers, 3));
+	});
+	it('加算の式が決まっていない設問を読むときも止まる', () => {
+		const s2 = parseSchema(`
+id: c
+version: '1'
+vars:
+  total: { default: 0 }
+nodes:
+  - { id: s, type: start }
+  - { id: name, type: question, answer: text }
+  - { id: n, type: question, answer: number }
+  - { id: add, type: count, var: total, by: 'n * 2' }
+  - { id: next, type: question, answer: text }
+  - { id: r, type: result, label: '{{ $total }}' }
+edges:
+  - { from: s, to: name }
+  - { from: name, to: n }
+  - { from: n, to: add }
+  - { from: add, to: next }
+  - { from: next, to: r }
+`).schema!;
+		// 名前が空でも、数を読む加算の手前まで出る
+		const r = walkForm(s2, {}, {});
+		expect(r.answered).toEqual(['name', 'n']);
+		expect(r.current?.id).toBe('name');
+		// 数が決まれば先の設問も出る。名前が空のうちは判定を出さない
+		const r2 = walkForm(s2, {}, { n: 3 });
+		expect(r2.answered).toEqual(['name', 'n', 'next']);
+		expect(r2.vars.total).toBe(6);
+		expect(r2.outcome).toBeNull();
+		expect(walkForm(s2, {}, { name: 'a', n: 3, next: 'b' }).outcome?.id).toBe('r');
+	});
+	it('自動車保険: 契約者の情報が空でも、分岐を読むまでの質問は全部出る', () => {
+		const car = parseSchema(readFileSync(new URL('../templates/car_insurance.yaml', import.meta.url), 'utf8')).schema!;
+		const r = walkForm(car, initialParams(car, new URLSearchParams()), {});
+		expect(r.answered.length).toBeGreaterThan(1);
+		expect(r.answered[0]).toBe('holder_name');
+		expect(r.current?.id).toBe('holder_name');
 	});
 });
