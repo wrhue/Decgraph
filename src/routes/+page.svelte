@@ -27,7 +27,7 @@
 	import { appendTest, parseTests, runTest, type TestRun } from '#lib/core/testcase.ts';
 	import ParamPanel from '#lib/components/ParamPanel.svelte';
 	import YamlEditor from '#lib/components/YamlEditor.svelte';
-	import aiPrompt from '#lib/ai-prompt.md?raw';
+	import { AI_PROMPTS } from '#lib/prompts/index.ts';
 	import Graph from '#lib/components/Graph.svelte';
 	import PlayPane from '#lib/components/PlayPane.svelte';
 	import { walk } from '#lib/core/play.ts';
@@ -55,6 +55,13 @@
 	let file = $state.raw<{ name: string; handle: FileSystemFileHandle | null } | null>(null);
 	let templateName = $state(TEMPLATES[0].name);
 	let showPrompt = $state(false);
+	// AI用プロンプトの種類(相手のAIの強さ)。次に開いたときも同じものを選ぶ
+	const PROMPT_STORE = 'decgraph.prompt';
+	let promptKind = $state(
+		AI_PROMPTS.find((p) => p.id === (typeof localStorage === 'undefined' ? null : localStorage.getItem(PROMPT_STORE)))?.id ?? 'chat'
+	);
+	const aiPrompt = $derived(AI_PROMPTS.find((p) => p.id === promptKind)!);
+	$effect(() => localStorage.setItem(PROMPT_STORE, promptKind));
 	let showTemplates = $state(false);
 	let showMenu = $state(false);
 	/** 設定・ドキュメントの画面。エディタの上に重ねて開く */
@@ -447,16 +454,31 @@
 					onkeydown={(e) => e.key === 'Escape' && (showPrompt = false)}
 				>
 					<p class="prompt-note">
-						ChatGPT などにこの文を貼り付け、続けて作りたい質問の流れを書くと、スキーマYAMLを書いてもらえます。
+						AI にこの文を貼り付け、続けて作りたい質問の流れや仕様書を渡すと、スキーマYAMLを書いてもらえます。使う AI に合わせて選んでください。
 					</p>
-					<textarea class="field prompt-text mono" readonly value={aiPrompt} aria-label="プロンプトの本文"></textarea>
+					<div class="prompt-kinds" role="radiogroup" aria-label="プロンプトの種類">
+						{#each AI_PROMPTS as p (p.id)}
+							<button
+								class="prompt-kind"
+								class:active={p.id === promptKind}
+								role="radio"
+								aria-checked={p.id === promptKind}
+								onclick={() => (promptKind = p.id)}
+							>
+								<strong>{p.name}</strong>
+								<span>{p.target}</span>
+							</button>
+						{/each}
+					</div>
+					<p class="prompt-note">{aiPrompt.note}</p>
+					<textarea class="field prompt-text mono" readonly value={aiPrompt.text} aria-label="プロンプトの本文"></textarea>
 					<div class="prompt-foot">
-						<span class="prompt-size">{aiPrompt.split('\n').length} 行・{aiPrompt.length.toLocaleString()} 文字</span>
+						<span class="prompt-size">{aiPrompt.text.split('\n').length} 行・{aiPrompt.text.length.toLocaleString()} 文字</span>
 						<button class="btn ghost" onclick={() => (showPrompt = false)}>閉じる</button>
 						<button
 							class="btn primary"
 							onclick={() => {
-								copy(aiPrompt, 'AI用プロンプト');
+								copy(aiPrompt.text, `AI用プロンプト(${aiPrompt.name})`);
 								showPrompt = false;
 							}}
 						>
@@ -911,7 +933,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
-		width: min(560px, calc(100vw - 28px));
+		width: min(620px, calc(100vw - 28px));
 		padding: 12px;
 	}
 	.prompt-note {
@@ -919,6 +941,36 @@
 		color: var(--text-2);
 		font-size: 12px;
 		line-height: 1.5;
+	}
+	.prompt-kinds {
+		display: grid;
+		grid-template-columns: repeat(3, 1fr);
+		gap: 6px;
+	}
+	.prompt-kind {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 7px 9px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--surface);
+		color: var(--text-2);
+		text-align: left;
+		cursor: pointer;
+	}
+	.prompt-kind strong {
+		color: var(--text);
+		font-size: 12.5px;
+	}
+	.prompt-kind span {
+		font-size: 11px;
+		line-height: 1.4;
+	}
+	.prompt-kind.active {
+		border-color: var(--accent);
+		box-shadow: 0 0 0 1px var(--accent);
+		background: var(--accent-soft);
 	}
 	.prompt-text {
 		height: min(46vh, 420px);

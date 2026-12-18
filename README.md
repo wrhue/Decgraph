@@ -38,7 +38,7 @@ npm run dev
 
 ## スキーマと回答の形式
 
-スキーマYAMLの仕様は [src/lib/ai-prompt.md](src/lib/ai-prompt.md) にまとめてあります(AIに渡すプロンプトと同じもの)。
+スキーマYAMLの仕様は [src/lib/prompts/reference.md](src/lib/prompts/reference.md) にまとめてあります。AI用プロンプトは、相手のAIに合わせて 3 種類(簡易 / チャット / エージェント)あり、[src/lib/prompts/](src/lib/prompts/) の部品(文法・設計の進め方・テストケース・チェックリスト)を組み合わせて作っています。
 テンプレートは [src/lib/templates/](src/lib/templates/) にあり、ヘッダーの「テンプレート」から開けます。各テンプレートには同じ名前の `*.tests.yaml`(テストケースYAML)が付いていて、`npm test` でもすべて成功することを確かめています。
 
 - [license.yaml](src/lib/templates/license.yaml): 架空ソフトのライセンス判定(起動時に開く)。法人の人数、NPO の種類、教育機関の用途などで複雑に分岐し、合流ノードで束ねて 6 種類の判定に行き着く

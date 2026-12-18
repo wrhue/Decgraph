@@ -1037,3 +1037,63 @@ describe('テストケース: 入力チェックと today', () => {
 		expect(parseTests('tests:\n  - { name: a, today: 2027-01-01 }').tests[0].today).toBe('2027-01-01');
 	});
 });
+
+describe('AI用プロンプト', () => {
+	const dir = 'src/lib/prompts/';
+	const read = (f: string) => readFileSync(dir + f, 'utf8');
+	const files = ['lite.md', 'design.md', 'tests.md', 'reference.md'];
+	const blocks = (md: string) => [...md.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]);
+	const schemas = new Map<string, ReturnType<typeof parseSchema>['schema']>();
+
+	it('例のスキーマは、エラーも注意も無く読める', () => {
+		let n = 0;
+		for (const f of files) {
+			for (const b of blocks(read(f)).filter((b) => /^id: /m.test(b) && /^edges:/m.test(b))) {
+				const r = parseSchema(b);
+				expect(r.problems.map((p) => p.message), `${f}: ${r.schema?.id}`).toEqual([]);
+				if (f !== 'lite.md') schemas.set(r.schema!.id, r.schema);
+				n++;
+			}
+		}
+		expect(n).toBe(5);
+	});
+	it('例のテストケースは、すべて成功する', () => {
+		const t = blocks(read('tests.md')).find((b) => b.startsWith('schema:'))!;
+		const parsed = parseTests(t);
+		expect(parsed.problems).toEqual([]);
+		const schema = schemas.get(parsed.schemaId!)!;
+		for (const c of parsed.tests) {
+			const r = runTest(schema, c);
+			expect(r.checks.filter((x) => !x.ok), c.name).toEqual([]);
+		}
+		expect(parsed.tests.length).toBe(5);
+	});
+	it('部品の例の計算と割り込みが、説明どおりに動く', () => {
+		const fee = schemas.get('shipping_fee')!;
+		const w = walk(fee, { member: true }, { size: 'm', area: 'far', options: ['cool', 'time'] }, 99);
+		// (1200 + 1200 × 0.3 + 400) × 0.9 = 1764
+		expect(w.vars.fee).toBe(1764);
+		expect(walk(fee, { member: false }, { size: 's', area: 'near', options: null }, 99).vars.fee).toBe(800);
+		const risk = schemas.get('risk_check')!;
+		const r = walk(risk, {}, { overseas: true, users: 5000, resale: false }, 99);
+		expect(r.interruptedBy).toBe('too_many');
+		expect(r.outcome?.id).toBe('r_consult');
+		expect(r.answered).toEqual(['overseas', 'users']);
+		expect(walk(risk, {}, { overseas: true, users: 10, resale: false }, 99).outcome?.id).toBe('r_ok');
+	});
+	it('簡易版の例は、チャット版の完全な例と同じ判定になる', () => {
+		const lite = parseSchema(blocks(read('lite.md'))[0]).schema!;
+		const full = schemas.get('return_request')!;
+		const cases: Record<string, Value>[] = [
+			{ reason: 'defect', days: 10, symptom: 'x', choice: 'refund' },
+			{ reason: 'defect', days: 400, symptom: 'x' },
+			{ reason: 'wrong', days: 3, choice: 'exchange' },
+			{ reason: 'mind', days: 31 },
+			{ reason: 'mind', days: 30, opened: true },
+			{ reason: 'mind', days: 30, opened: false, choice: 'refund' }
+		];
+		for (const a of cases) {
+			expect(walk(lite, {}, a, 99).outcome?.id, JSON.stringify(a)).toBe(walk(full, { days_limit: 30 }, a, 99).outcome?.id);
+		}
+	});
+});
