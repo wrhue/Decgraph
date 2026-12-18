@@ -339,6 +339,8 @@ export function fillTemplate(text: string, s: Scope): string {
 		}
 		if (typeof v === 'number') return Math.round(v).toLocaleString('ja-JP');
 		if (v === null) return '—';
+		// はい/いいえ は回答画面と同じ言葉で出す
+		if (typeof v === 'boolean') return v ? 'はい' : 'いいえ';
 		return Array.isArray(v) ? v.join('、') : String(v);
 	});
 }

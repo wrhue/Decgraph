@@ -1,0 +1,296 @@
+# コンビニ有人レジの会計(研修用の早見表「有人レジ」1〜6 を図にしたもの)
+#
+# 日本の一般的な店舗向けの研修案を図にした例です。特定の会社の内部手順書ではありません。
+#
+# 回答者はレジの担当者。お客様の状況を確認しながら答えていくと、会計の終わり方が決まる。
+# - 早見表の「迷ったとき」: 危険なら安全確保と通報、販売可否が不明なら渡さない、決済結果が不明なら再請求しない
+# - 年齢確認: 酒・たばこは 20 歳以上(20 歳未満または 20 歳代に見える人に確認)。成人向け雑誌・ゲームは 18 歳で別に確認
+#   20 歳未満という理由だけで 18 歳対象品まで外さない
+# - 外した品の数は変数 $removed に数え、判定の文に出す
+# - 早見表では危険はどの工程からでも割り込むが、このグラフでは最初の確認として 1 か所に置いている
+# 店舗ごとに異なる手順(決済・併用・取消の可否など)は含めていない。
+id: konbini_checkout
+version: 2026.12
+title: コンビニ有人レジの会計(研修用)
+strict: false
+
+vars:
+  removed:
+    default: 0
+    label: 外した年齢制限品(種類)
+
+nodes:
+  - id: start
+    type: start
+
+  # ---------------------------------------------------------------- 迷ったとき: 安全が最優先
+  - id: danger
+    type: question
+    label: 強盗・暴力・火災・急病など、危険が起きていますか?
+    help: 危険があるときは、接客より安全の確保と通報を優先します。
+    answer: boolean
+  - id: danger_gate
+    type: match
+
+  # ---------------------------------------------------------------- 1. 商品の登録
+  - id: scanned
+    type: question
+    label: 商品と数量を登録しましたか?
+    description: 期限切れ・回収品・破損品は外します。たばこは番号だけに頼らず、銘柄・種類・個数を復唱します。
+    answer: boolean
+  - id: scan_gate
+    type: match
+  - id: restricted
+    type: question
+    label: 年齢制限のある商品は?(複数可)
+    description: なければ何も選ばずに進めます。
+    answer: multi_select
+    required: false
+    options:
+      - { value: alcohol, label: 酒 }
+      - { value: tobacco, label: たばこ }
+      - { value: adult, label: 成人向け雑誌・ゲームソフト(18 歳以上) }
+  - id: age20_gate
+    type: match
+
+  # ---------------------------------------------------------------- 2〜4. 酒・たばこ(20 歳以上)
+  - id: looks_young
+    type: question
+    label: お客様は 20 歳未満、または 20 歳代に見えますか?
+    help: 国籍は問いません。
+    answer: boolean
+  - id: young_gate
+    type: match
+  - id: id20
+    type: question
+    label: 顔写真付きの証明書で、20 歳以上と確認できましたか?
+    description: 「年齢の確認のため、顔写真付きの証明書をお願いします」
+    help: 免許証・マイナンバーカード・旅券・在留カードなど。コピー・写真なしの証明書・通知カードは不可です。顔写真で本人を確認できる正式なデジタル版は使えます。
+    answer: select
+    options:
+      - { value: ok, label: 20 歳以上と確認できた }
+      - { value: ng, label: 確認できない・20 歳未満だった }
+  - id: id20_gate
+    type: match
+  - id: c_remove20
+    type: count
+    var: removed
+    label: 酒・たばこを外す
+    by: '(restricted contains "alcohol" ? 1 : 0) + (restricted contains "tobacco" ? 1 : 0)'
+  - id: others
+    type: question
+    label: ほかの商品はお買い上げになりますか?
+    description: 「年齢を確認できないため、こちらは販売できません。ほかの商品はお買い上げになりますか」
+    answer: boolean
+  - id: others_gate
+    type: match
+  - id: proxy_gate
+    type: match
+  - id: for_minor
+    type: question
+    label: 20 歳未満の人が飲むと分かっていますか?
+    help: 20 歳未満が飲むと知っている酒は、購入者が 20 歳以上でも販売しません。
+    answer: boolean
+  - id: minor_gate
+    type: match
+  - id: c_remove_alcohol
+    type: count
+    var: removed
+    label: 酒を外す
+    by: 1
+
+  # ---------------------------------------------------------------- 4. 成人向け雑誌・ゲーム(18 歳以上)
+  - id: age18_gate
+    type: match
+  - id: looks_u18
+    type: question
+    label: お客様は 18 歳未満に見えますか?
+    answer: boolean
+  - id: u18_gate
+    type: match
+  - id: id18
+    type: question
+    label: 証明書で 18 歳以上と確認できましたか?
+    answer: select
+    options:
+      - { value: ok, label: 18 歳以上と確認できた }
+      - { value: ng, label: 確認できない・18 歳未満だった }
+  - id: id18_gate
+    type: match
+  - id: c_remove18
+    type: count
+    var: removed
+    label: 成人向け雑誌・ゲームを外す
+    by: 1
+
+  # ---------------------------------------------------------------- 5. 袋・温め・店内飲食
+  - id: to_options
+    type: merge
+    label: 会計の確認へ
+  - id: eat_in
+    type: question
+    label: 店内で飲食しますか?
+    help: 販売時の意思で税率が変わります。持ち帰りは 8%、店内飲食は 10%。酒類はどちらでも 10% です。
+    answer: select
+    options:
+      - { value: takeout, label: 持ち帰り(8%) }
+      - { value: eatin, label: 店内飲食(10%) }
+      - { value: none, label: イートインのない店 }
+  - id: extras
+    type: question
+    label: 希望を確認しましたか?(複数可)
+    description: 袋・温め・箸など・会員証・割引のうち、希望されたものを選びます。
+    answer: multi_select
+    required: false
+    options:
+      - { value: bag, label: 袋 }
+      - { value: warm, label: 温め }
+      - { value: chopsticks, label: 箸など }
+      - { value: member, label: 会員証 }
+      - { value: discount, label: 割引 }
+  - id: warm_gate
+    type: match
+  - id: warm_ok
+    type: question
+    label: 温められる商品で、加熱条件も分かりますか?
+    help: 非対応の商品や条件が分からないものは加熱しません。
+    answer: boolean
+
+  # ---------------------------------------------------------------- 6. 支払い
+  - id: payment
+    type: question
+    label: 支払い方法は?
+    answer: select
+    options:
+      - { value: cash, label: 現金 }
+      - { value: cashless, label: カード・電子マネー・コード決済 }
+      - { value: voucher, label: 金券・ポイント }
+  - id: pay_gate
+    type: match
+  - id: cash_result
+    type: question
+    label: 現金の会計は確定しましたか?
+    answer: select
+    options:
+      - { value: ok, label: 確定した }
+      - { value: trouble, label: 不足・詰まり・釣銭の相違がある }
+  - id: cash_gate
+    type: match
+  - id: cashless_result
+    type: question
+    label: 店舗の端末に何と表示されましたか?
+    answer: select
+    options:
+      - { value: done, label: 完了 }
+      - { value: declined, label: 否決 }
+      - { value: unknown, label: 結果が分からない(通信断など) }
+  - id: cashless_gate
+    type: match
+  - id: voucher_ok
+    type: question
+    label: 金券・ポイントを使えましたか?
+    help: 対象品・併用・残額・釣銭の条件を確認し、差額は別の方法で精算します。
+    answer: boolean
+  - id: voucher_gate
+    type: match
+
+  # ---------------------------------------------------------------- 終わり方
+  - id: r_safety
+    type: result
+    label: 安全を確保して通報する
+    description: 抵抗・追跡はせず、安全な場所から 110 番(負傷者・急病・火災は 119 番)。責任者に連絡し、危険が続く間は通常業務を中断します。
+  - id: r_hold_scan
+    type: result
+    label: 会計を始めない
+    description: 商品の登録が終わるまで会計に進みません。
+  - id: r_cancel
+    type: result
+    label: 未決済のまま取り消す
+    description: 年齢を確認できない商品だけのため、販売しません。
+  - id: r_done
+    type: result
+    label: 商品を引き渡す
+    description: '外した年齢制限品: {{ $removed }} 種類。{{ eat_in == "eatin" ? "店内飲食(10%)" : "持ち帰り(8%、酒類は 10%)" }}で精算。釣銭・レシート・温め品・別渡し品を照合して渡します。{{ extras contains "warm" && !warm_ok ? "温めは行いません。" : "" }}'
+  - id: r_cash_trouble
+    type: result
+    label: 確定状況を保全して照合する
+    description: 現金の不足・詰まり・釣銭の相違。その場の状態を保ったまま照合し、責任者へ報告します。
+  - id: r_declined
+    type: result
+    label: 別の支払い方法を案内する
+    description: 決済が否決されました。理由は詮索せず、別の支払い方法を案内します。
+  - id: r_pay_unknown
+    type: result
+    label: 再請求せず、照会まで保留する
+    description: 決済の結果が分かりません。二重請求を防ぐため再決済はせず、担当者・時刻・未処理の内容を残して責任者へ引き継ぎます。
+  - id: r_requote
+    type: result
+    label: 理由を伝えて見積もり直す
+    description: 金券・ポイントが使えない理由を案内し、金額を出し直します。
+
+edges:
+  - { from: start, to: danger }
+  - { from: danger, to: danger_gate }
+  - { from: danger_gate, to: r_safety, when: 'danger' }
+  - { from: danger_gate, to: scanned, when: else }
+  - { from: scanned, to: scan_gate }
+  - { from: scan_gate, to: restricted, when: 'scanned' }
+  - { from: scan_gate, to: r_hold_scan, when: else }
+  - { from: restricted, to: age20_gate }
+
+  # 酒・たばこ: 若く見えたら証明書。確認できなければ外し、ほかの商品がなければ取り消す
+  - { from: age20_gate, to: looks_young, when: 'restricted contains "alcohol" || restricted contains "tobacco"' }
+  - { from: age20_gate, to: age18_gate, when: else }
+  - { from: looks_young, to: young_gate }
+  - { from: young_gate, to: id20, when: 'looks_young' }
+  - { from: young_gate, to: proxy_gate, when: else }
+  - { from: id20, to: id20_gate }
+  - { from: id20_gate, to: proxy_gate, when: 'id20 == "ok"' }
+  - { from: id20_gate, to: c_remove20, when: else }
+  - { from: c_remove20, to: others }
+  - { from: others, to: others_gate }
+  - { from: others_gate, to: age18_gate, when: 'others' }
+  - { from: others_gate, to: r_cancel, when: else }
+
+  # 20 歳以上でも、20 歳未満が飲むと分かっている酒は売らない
+  - { from: proxy_gate, to: for_minor, when: 'restricted contains "alcohol"' }
+  - { from: proxy_gate, to: age18_gate, when: else }
+  - { from: for_minor, to: minor_gate }
+  - { from: minor_gate, to: c_remove_alcohol, when: 'for_minor' }
+  - { from: minor_gate, to: age18_gate, when: else }
+  - { from: c_remove_alcohol, to: age18_gate }
+
+  # 成人向け雑誌・ゲームは 18 歳で別に確認する
+  - { from: age18_gate, to: looks_u18, when: 'restricted contains "adult"' }
+  - { from: age18_gate, to: to_options, when: else }
+  - { from: looks_u18, to: u18_gate }
+  - { from: u18_gate, to: id18, when: 'looks_u18' }
+  - { from: u18_gate, to: to_options, when: else }
+  - { from: id18, to: id18_gate }
+  - { from: id18_gate, to: to_options, when: 'id18 == "ok"' }
+  - { from: id18_gate, to: c_remove18, when: else }
+  - { from: c_remove18, to: to_options }
+
+  # 袋・温め・店内飲食
+  - { from: to_options, to: eat_in }
+  - { from: eat_in, to: extras }
+  - { from: extras, to: warm_gate }
+  - { from: warm_gate, to: warm_ok, when: 'extras contains "warm"' }
+  - { from: warm_gate, to: payment, when: else }
+  - { from: warm_ok, to: payment }
+
+  # 支払い: 結果が分からなければ再請求しない
+  - { from: payment, to: pay_gate }
+  - { from: pay_gate, to: cash_result, when: 'payment == "cash"' }
+  - { from: pay_gate, to: cashless_result, when: 'payment == "cashless"' }
+  - { from: pay_gate, to: voucher_ok, when: else }
+  - { from: cash_result, to: cash_gate }
+  - { from: cash_gate, to: r_done, when: 'cash_result == "ok"' }
+  - { from: cash_gate, to: r_cash_trouble, when: else }
+  - { from: cashless_result, to: cashless_gate }
+  - { from: cashless_gate, to: r_done, when: 'cashless_result == "done"' }
+  - { from: cashless_gate, to: r_declined, when: 'cashless_result == "declined"' }
+  - { from: cashless_gate, to: r_pay_unknown, when: else }
+  - { from: voucher_ok, to: voucher_gate }
+  - { from: voucher_gate, to: r_done, when: 'voucher_ok' }
+  - { from: voucher_gate, to: r_requote, when: else }

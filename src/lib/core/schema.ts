@@ -525,49 +525,150 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		}
 	}
 
-	// --- 比べている値の種類。書き間違い(選択肢に無い値、数値と文字列の比較)は、黙って「当てはまらない」になるので知らせる
-	type Kind = { t: 'number' | 'string' | 'boolean' | 'select' | 'multi' | 'other'; name?: string; values?: Scalar[] };
+	// --- 値の種類。書き間違い(選択肢に無い値、数値と文字列の比較、文字列の計算など)は、
+	// 実行すると黙って「当てはまらない」「—」「何もしない」になるので、ここで知らせる
+	type T = 'number' | 'string' | 'boolean' | 'list' | 'unknown';
+	type Kind = { t: T; sel?: boolean; name?: string; values?: Scalar[] };
 	const PARAM_KIND = { text: 'string', number: 'number', boolean: 'boolean' } as const;
-	const ANSWER_KIND = { text: 'string', date: 'string', number: 'number', boolean: 'boolean', select: 'select', multi_select: 'multi' } as const;
+	const ANSWER_KIND = { text: 'string', date: 'string', number: 'number', boolean: 'boolean', select: 'string', multi_select: 'list' } as const;
+	const KIND_JA: Record<T, string> = { number: '数値', string: '文字列', boolean: '「はい/いいえ」の値', list: '複数選択', unknown: '' };
+	/** 値の並びから種類を決める(全部同じ種類のときだけ) */
+	const kindOfValues = (vs: Scalar[]): T => {
+		const ts = new Set(vs.map((v) => typeof v));
+		return ts.size === 1 ? ([...ts][0] as T) : 'unknown';
+	};
+	const NUM_FNS = new Set(['round', 'floor', 'ceil', 'abs', 'min', 'max']);
 	const kindOf = (e: Expr): Kind => {
-		if (e.k === 'lit') return { t: typeof e.value as 'number' | 'string' | 'boolean' };
-		if (e.k === 'var') return { t: 'number', name: `$${e.name}` };
-		if (e.k === 'arith') return { t: 'number', name: '計算の結果' };
-		if (e.k === 'not' || e.k === 'logic' || e.k === 'cmp') return { t: 'boolean', name: '条件の結果' };
+		switch (e.k) {
+			case 'lit':
+				return { t: typeof e.value as T };
+			case 'var':
+				return { t: 'number', name: `$${e.name}` };
+			case 'arith':
+				return { t: 'number', name: '計算の結果' };
+			case 'not':
+			case 'logic':
+			case 'cmp':
+				return { t: 'boolean', name: '条件の結果' };
+			case 'call':
+				return { t: e.fn === 'today' ? 'string' : 'number', name: `${e.fn}()` };
+			case 'cond': {
+				const a = kindOf(e.a).t;
+				const b = kindOf(e.b).t;
+				return { t: a === b ? a : 'unknown', name: '「? :」の結果' };
+			}
+		}
 		if (e.k === 'param' || (e.k === 'ref' && !byId.has(e.name))) {
 			const def = schema.params.find((x) => x.name === e.name);
-			return def ? { t: PARAM_KIND[def.type], name: `::${e.name}` } : { t: 'other' };
+			return def ? { t: PARAM_KIND[def.type], name: `::${e.name}` } : { t: 'unknown' };
 		}
-		if (e.k !== 'ref' || e.prop) return { t: 'other' };
 		const q = byId.get(e.name);
-		if (q?.type !== 'question' || !q.answer) return { t: 'other' };
-		return { t: ANSWER_KIND[q.answer], name: e.name, values: q.options?.map((o) => o.value) };
+		if (q?.type !== 'question' || !q.answer) return { t: 'unknown' };
+		if (e.prop) {
+			// 選んだ選択肢の data。複数選択なら数値の合計になる
+			const vs = (q.options ?? []).flatMap((o) => (o.data?.[e.prop!] !== undefined ? [o.data[e.prop!]] : []));
+			const t = kindOfValues(vs);
+			return { t: q.answer === 'multi_select' && t !== 'number' ? 'unknown' : t, name: `${e.name}.${e.prop}` };
+		}
+		const values = q.options?.map((o) => o.value);
+		if (q.answer === 'select') return { t: kindOfValues(values ?? []), sel: true, name: e.name, values };
+		return { t: ANSWER_KIND[q.answer], name: e.name, values };
 	};
 	const quote = (v: Scalar) => (typeof v === 'string' ? `"${v}"` : String(v));
-	const checkTypes = (e: Expr, where: string, at: Partial<Problem>) => {
-		if (e.k === 'not') return checkTypes(e.e, where, at);
-		if (e.k === 'call') return e.args.forEach((a) => checkTypes(a, where, at));
-		if (e.k === 'cond') return [e.c, e.a, e.b].forEach((x) => checkTypes(x, where, at));
-		if (e.k !== 'logic' && e.k !== 'cmp' && e.k !== 'arith') return;
-		checkTypes(e.l, where, at);
-		checkTypes(e.r, where, at);
-		if (e.k !== 'cmp') return;
-		// 片方が値そのもの(リテラル)のときだけ調べる
-		const [lit, other] = e.r.k === 'lit' ? [e.r, kindOf(e.l)] : e.l.k === 'lit' ? [e.l, kindOf(e.r)] : [null, null];
-		if (!lit || !other || other.t === 'other' || !other.name) return;
-		const v = lit.value;
-		if (other.t === 'select' || other.t === 'multi') {
-			if (other.t === 'multi' && e.op !== 'contains') {
-				err(`${where}: 「${other.name}」は複数選択なので「${e.op}」では比べられません。contains を使ってください`, at);
-			} else if (other.t === 'select' && e.op === 'contains') {
-				err(`${where}: 「${other.name}」は 1 つだけ選ぶ設問なので contains は使えません。== を使ってください`, at);
-			} else if ((e.op === '==' || e.op === '!=' || e.op === 'contains') && !other.values?.includes(v as never)) {
-				// 大小の比較(数値の選択肢に `level >= 2.5` など)は、選択肢に無い値でも意味がある
-				err(`${where}: 「${other.name}」の選択肢に ${quote(v)} はありません(選択肢: ${other.values?.join(' / ')})`, at);
+	const show = (e: Expr, k: Kind) => (e.k === 'lit' ? quote(e.value) : `「${k.name ?? '式'}」`);
+	/** 種類がわかっていて、want と違うか */
+	const isNot = (k: Kind, want: T) => k.t !== 'unknown' && k.t !== want;
+	/** 条件(はい/いいえ)の場所に、ほかの種類の値が来ていないか */
+	const needBool = (e: Expr, where: string, at: Partial<Problem>) => {
+		const k = kindOf(e);
+		if (!isNot(k, 'boolean')) return;
+		const how = k.t === 'number' ? '(例: `x > 0`)' : k.t === 'list' ? '(例: `x contains "値"`)' : '(例: `x == "値"`)';
+		err(`${where}: ${show(e, k)}は${KIND_JA[k.t]}なので、そのままでは条件になりません。比べる式にしてください${how}`, at);
+	};
+	const needNum = (e: Expr, where: string, at: Partial<Problem>, what: string) => {
+		const k = kindOf(e);
+		if (!isNot(k, 'number')) return;
+		const hint = k.t === 'string' ? '。文字をつなげることはできません(判定の文では {{ }} を分けて書きます)' : '';
+		err(`${where}: ${show(e, k)}は${KIND_JA[k.t]}なので、${what}に使えません${hint}`, at);
+	};
+	/** 式全体を調べる。want は、その式が置かれた場所で求められる種類(線の条件なら boolean、加算なら number) */
+	const checkTypes = (e: Expr, where: string, at: Partial<Problem>, want?: 'boolean' | 'number') => {
+		if (want === 'boolean') needBool(e, where, at);
+		if (want === 'number') needNum(e, where, at, '加算の量');
+		switch (e.k) {
+			case 'not':
+				needBool(e.e, where, at);
+				return checkTypes(e.e, where, at);
+			case 'logic':
+				needBool(e.l, where, at);
+				needBool(e.r, where, at);
+				checkTypes(e.l, where, at);
+				return checkTypes(e.r, where, at);
+			case 'cond':
+				needBool(e.c, where, at);
+				return [e.c, e.a, e.b].forEach((x) => checkTypes(x, where, at));
+			case 'arith':
+				needNum(e.l, where, at, '計算(+ - * /)');
+				needNum(e.r, where, at, '計算(+ - * /)');
+				checkTypes(e.l, where, at);
+				return checkTypes(e.r, where, at);
+			case 'call':
+				e.args.forEach((a) => checkTypes(a, where, at));
+				if (NUM_FNS.has(e.fn)) e.args.forEach((a) => needNum(a, where, at, `${e.fn}() の引数`));
+				if (e.fn === 'count') {
+					const k = kindOf(e.args[0]);
+					if (isNot(k, 'list')) err(`${where}: count() は複数選択の設問に使います(${show(e.args[0], k)}は${KIND_JA[k.t]})`, at);
+				}
+				if (e.fn === 'years_between') {
+					for (const a of e.args) {
+						const k = kindOf(a);
+						if (isNot(k, 'string')) err(`${where}: years_between() には日付を渡します(${show(a, k)}は${KIND_JA[k.t]})`, at);
+					}
+				}
+				return;
+			case 'cmp':
+				checkTypes(e.l, where, at);
+				checkTypes(e.r, where, at);
+				return checkCompare(e, where, at);
+		}
+	};
+	const checkCompare = (e: Extract<Expr, { k: 'cmp' }>, where: string, at: Partial<Problem>) => {
+		const l = kindOf(e.l);
+		const r = kindOf(e.r);
+		// 選択肢のある設問と値そのもの(リテラル)の比較は、選択肢に無い値も知らせる
+		const [lit, other] = e.r.k === 'lit' ? [e.r, l] : e.l.k === 'lit' ? [e.l, r] : [null, null];
+		if (lit && other?.name && (other.sel || other.t === 'list')) {
+			const v = lit.value;
+			if (other.t === 'list' && e.op !== 'contains') {
+				return err(`${where}: 「${other.name}」は複数選択なので「${e.op}」では比べられません。contains を使ってください`, at);
 			}
-		} else if (typeof v !== other.t) {
-			const KIND_JA = { number: '数値', string: '文字列', boolean: 'はい/いいえ' };
-			err(`${where}: 「${other.name}」は${KIND_JA[other.t]}なので、${quote(v)} とは比べられません`, at);
+			if (other.sel && e.op === 'contains') {
+				return err(`${where}: 「${other.name}」は 1 つだけ選ぶ設問なので contains は使えません。== を使ってください`, at);
+			}
+			if ((e.op === '==' || e.op === '!=' || e.op === 'contains') && !other.values?.includes(v as never)) {
+				// 大小の比較(数値の選択肢に `level >= 2.5` など)は、選択肢に無い値でも意味がある
+				return err(`${where}: 「${other.name}」の選択肢に ${quote(v)} はありません(選択肢: ${other.values?.join(' / ')})`, at);
+			}
+		}
+		if (l.t === 'unknown' || r.t === 'unknown') return;
+		if (e.op === 'contains') {
+			if (l.t === 'list') {
+				if (r.t === 'list' || r.t === 'boolean') err(`${where}: contains の右には、選択肢の値を 1 つ書きます`, at);
+			} else if (l.t !== 'string' || r.t !== 'string') {
+				err(`${where}: contains は複数選択(または文字列)に使います。${show(e.l, l)}は${KIND_JA[l.t]}です`, at);
+			}
+			return;
+		}
+		if (l.t === 'list' || r.t === 'list') {
+			const [x, k] = l.t === 'list' ? [e.l, l] : [e.r, r];
+			return err(`${where}: ${show(x, k)}は複数選択なので「${e.op}」では比べられません。contains を使ってください`, at);
+		}
+		if (l.t !== r.t) {
+			if (lit && other) return err(`${where}: ${show(other === l ? e.l : e.r, other)}は${KIND_JA[other.t]}なので、${quote(lit.value)} とは比べられません`, at);
+			return err(`${where}: ${show(e.l, l)}は${KIND_JA[l.t]}、${show(e.r, r)}は${KIND_JA[r.t]}なので、比べても当てはまりません`, at);
+		}
+		if (l.t === 'boolean' && e.op !== '==' && e.op !== '!=') {
+			err(`${where}: はい/いいえ は大小を比べられません。== か != を使ってください`, at);
 		}
 	};
 
@@ -604,14 +705,16 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		const where = `${edge.from} → ${edge.to}`;
 		const at = { edge: edge.index, node: edge.from };
 		checkReads([edge.expr], edge.from, where, at);
-		checkTypes(edge.expr, where, at);
+		checkTypes(edge.expr, where, at, 'boolean');
 	}
 	for (const n of schema.nodes) {
 		const where = `${KIND_NAME[n.type]}「${n.id}」`;
 		const exprs = n.type === 'interrupt' && n.expr ? [n.expr] : readExprs(n);
 		// 割り込みの参照は上で調べてあるので、ここでは値の種類だけ
 		if (n.type !== 'interrupt' && exprs.length) checkReads(exprs, n.id, where, { node: n.id });
-		for (const e of exprs) checkTypes(e, where, { node: n.id });
+		// 割り込みの when は条件、加算の by / set は数値。判定の文の {{ }} は何でも表示できる
+		const want = n.type === 'interrupt' ? 'boolean' : n.type === 'count' ? 'number' : undefined;
+		for (const e of exprs) checkTypes(e, where, { node: n.id }, want);
 	}
 }
 

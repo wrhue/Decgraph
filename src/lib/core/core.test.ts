@@ -768,7 +768,7 @@ edges:
 
 describe('テストケースYAML', () => {
 	const load = (f: string) => readFileSync(`src/lib/templates/${f}`, 'utf8');
-	it.each(['license', 'car_insurance', 'expo', 'survey'])('テンプレート %s のテストケースはすべて成功する', (f) => {
+	it.each(['license', 'car_insurance', 'expo', 'konbini', 'survey'])('テンプレート %s のテストケースはすべて成功する', (f) => {
 		const sc = parseSchema(load(`${f}.yaml`)).schema!;
 		const file = parseTests(load(`${f}.tests.yaml`));
 		expect(file.problems).toEqual([]);
@@ -1356,5 +1356,91 @@ edges:
 		expect(r.gaps.map((g) => g.node)).toEqual(['prev_gate', 'vehicle_gate']);
 		expect(r.unknownVars).toEqual(['premium']);
 		expect(r.outcome).toBeNull();
+	});
+});
+
+describe('値の種類のチェック(検証を通るのに実行すると黙って失敗する式を見つける)', () => {
+	const base = (when: string, by: string, desc: string) => `
+id: p
+version: '1'
+params:
+  name: { type: text, default: x }
+  flag: { type: boolean, default: true }
+vars:
+  v: { default: 0 }
+nodes:
+  - { id: s, type: start }
+  - { id: num, type: question, answer: number }
+  - { id: txt, type: question, answer: text }
+  - { id: yes, type: question, answer: boolean }
+  - { id: sel, type: question, answer: select, options: [{ value: a, label: A, data: { price: 1, tag: x } }, { value: b, label: B, data: { price: 2, tag: y } }] }
+  - { id: nsel, type: question, answer: select, options: [{ value: 1, label: one }, { value: 2, label: two }] }
+  - { id: mul, type: question, answer: multi_select, options: [{ value: a, label: A, data: { w: 1 } }, { value: b, label: B, data: { w: 2 } }] }
+  - { id: day, type: question, answer: date }
+  - { id: c, type: count, var: v, by: '${by}' }
+  - { id: m, type: match }
+  - { id: r1, type: result, label: hit, description: '${desc}' }
+  - { id: r2, type: result, label: miss }
+edges:
+  - { from: s, to: num }
+  - { from: num, to: txt }
+  - { from: txt, to: yes }
+  - { from: yes, to: sel }
+  - { from: sel, to: nsel }
+  - { from: nsel, to: mul }
+  - { from: mul, to: day }
+  - { from: day, to: c }
+  - { from: c, to: m }
+  - { from: m, to: r1, when: '${when}' }
+  - { from: m, to: r2, when: else }
+`;
+	const errs = (when: string, by = '1', desc = 'x') =>
+		parseSchema(base(when, by, desc)).problems.filter((p) => p.level === 'error').map((p) => p.message);
+	it.each([
+		['文字列をつなぐ計算', 'true', '1', '{{ "n=" + num }}', '計算(+ - * /)に使えません'],
+		['テキストの計算', 'txt * 2 > 0', '1', 'x', '「txt」は文字列'],
+		['選択肢(文字列)の計算', 'sel + 1 > 0', '1', 'x', '「sel」は文字列'],
+		['複数選択の計算', 'mul + 1 > 0', '1', 'x', '「mul」は複数選択'],
+		['はい/いいえ の計算', 'yes + 1 > 0', '1', 'x', '「yes」は「はい/いいえ」の値'],
+		['data の文字列の計算', 'sel.tag * 2 > 0', '1', 'x', '「sel.tag」は文字列'],
+		['加算の量が文字列', 'true', 'txt', 'x', '加算の量に使えません'],
+		['加算の量が条件', 'true', 'num > 3', 'x', '加算の量に使えません'],
+		['条件が数値', 'num', '1', 'x', 'そのままでは条件になりません'],
+		['条件がテキスト', 'txt', '1', 'x', 'そのままでは条件になりません'],
+		['条件が複数選択', 'mul', '1', 'x', 'そのままでは条件になりません'],
+		['条件がテキストのパラメーター', '::name', '1', 'x', '「::name」は文字列'],
+		['&& の片方が数値', 'yes && num', '1', 'x', '「num」は数値'],
+		['! のあとが数値', '!num', '1', 'x', '「num」は数値'],
+		['「? :」の条件が数値', '(num ? 1 : 0) == 1', '1', 'x', '「num」は数値'],
+		['数値とテキストの比較', 'num == txt', '1', 'x', '比べても当てはまりません'],
+		['数値と選択肢の大小', 'num > sel', '1', 'x', '比べても当てはまりません'],
+		['はい/いいえ の大小', 'yes > false', '1', 'x', '大小を比べられません'],
+		['数値に contains', 'num contains 5', '1', 'x', 'contains は複数選択'],
+		['round() に文字列', 'round(txt) == 1', '1', 'x', 'round() の引数'],
+		['count() に 1 つ選ぶ設問', 'count(sel) == 1', '1', 'x', 'count() は複数選択'],
+		['years_between() に数値', 'years_between(num, today()) > 0', '1', 'x', 'years_between() には日付'],
+		['data の数値と文字列の比較', 'sel.price == "1"', '1', 'x', '「sel.price」は数値']
+	])('%s はエラー', (_, when, by, desc, msg) => {
+		expect(errs(when, by, desc).join('\n')).toContain(msg);
+	});
+	it.each([
+		['日付どうしの大小', 'day < "2001-01-01"', '1', 'x'],
+		['years_between(日付, today())', 'years_between(day, today()) > 0', '1', 'x'],
+		['数値の選択肢の大小', 'nsel >= 2', '1', 'x'],
+		['data の数値の計算', 'sel.price * 2 > 1', 'sel.price', 'x'],
+		['複数選択の data の合計', 'mul.w > 0', 'mul.w', 'x'],
+		['count(複数選択)', 'count(mul) == 1', 'count(mul)', 'x'],
+		['「? :」', '(yes ? 1 : 0) == 1', 'yes ? 2 : 0', '{{ yes ? "あり" : "なし" }}'],
+		['テキストに contains', 'txt contains "ell"', '1', 'x'],
+		['はい/いいえ の否定とパラメーター', '!yes || ::flag', '1', 'x'],
+		['判定の文で文字と数値を分けて書く', 'true', '$v * 3', 'n={{ num }} 件 {{ yes }}'],
+		['数値の計算どうしの比較', 'num == $v + 4', '1', 'x']
+	])('%s はエラーにしない', (_, when, by, desc) => {
+		expect(errs(when, by, desc)).toEqual([]);
+	});
+	it('判定の文で、はい/いいえ は「はい」「いいえ」と出す', () => {
+		const s = parseSchema(base('true', '1', '{{ yes }}/{{ num > 9 }}')).schema!;
+		const w = walk(s, {}, { num: 5, txt: 'a', yes: true, sel: 'a', nsel: 1, mul: [], day: '2000-01-01' }, Infinity);
+		expect(outcomeText(s, {}, w, w.outcome?.description)).toBe('はい/いいえ');
 	});
 });

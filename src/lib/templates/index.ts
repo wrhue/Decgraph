@@ -2,10 +2,12 @@ import license from './license.yaml?raw';
 import survey from './survey.yaml?raw';
 import carInsurance from './car_insurance.yaml?raw';
 import expo from './expo.yaml?raw';
+import konbini from './konbini.yaml?raw';
 import licenseTests from './license.tests.yaml?raw';
 import surveyTests from './survey.tests.yaml?raw';
 import carInsuranceTests from './car_insurance.tests.yaml?raw';
 import expoTests from './expo.tests.yaml?raw';
+import konbiniTests from './konbini.tests.yaml?raw';
 
 export interface Template {
 	id: string;
@@ -38,6 +40,13 @@ export const TEMPLATES: Template[] = [
 		description: '参加者・出展者・メディアの立場で 3 つに分かれ、立場ごとの質問のあと合流して共通の質問へ。勧める可能性で 3 つに分類する',
 		yaml: expo,
 		tests: expoTests
+	},
+	{
+		id: 'konbini',
+		name: 'コンビニ有人レジの会計',
+		description: '研修用の早見表を図にした例。危険の確認、酒・たばこ(20 歳)と成人向け雑誌(18 歳)の年齢確認、税率、支払いの結果で 8 通りの終わり方に分かれる',
+		yaml: konbini,
+		tests: konbiniTests
 	},
 	{
 		id: 'survey',

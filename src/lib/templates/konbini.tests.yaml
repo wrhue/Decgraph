@@ -1,0 +1,58 @@
+# コンビニ有人レジの会計のテストケース(docs/templates.md の受け入れテストの例と同じ)
+schema: konbini_checkout
+tests:
+  - name: 1 危険が起きている
+    answers: { danger: true }
+    expect:
+      result: r_safety
+      asked: [ danger ]
+  - name: 2 年齢制限品なし・持ち帰り・現金
+    answers: { danger: false, scanned: true, restricted: null, eat_in: takeout, extras: [ bag ], payment: cash, cash_result: ok }
+    expect:
+      result: r_done
+      asked: [ danger, scanned, restricted, eat_in, extras, payment, cash_result ]
+      vars: { removed: 0 }
+  - name: 3 パンとたばこ・証明書なし → たばこだけ外してパンを精算(早見表の確認例)
+    answers: { danger: false, scanned: true, restricted: [ tobacco ], looks_young: true, id20: ng, others: true, eat_in: takeout, extras: null, payment: cash, cash_result: ok }
+    expect:
+      result: r_done
+      asked: [ danger, scanned, restricted, looks_young, id20, others, eat_in, extras, payment, cash_result ]
+      vars: { removed: 1 }
+  - name: 4 酒だけ・確認できない → 未決済取消(早見表の確認例)
+    answers: { danger: false, scanned: true, restricted: [ alcohol ], looks_young: true, id20: ng, others: false }
+    expect:
+      result: r_cancel
+      asked: [ danger, scanned, restricted, looks_young, id20, others ]
+  - name: 5 キャッシュレスの通信断 → 照会まで保留(早見表の確認例)
+    answers: { danger: false, scanned: true, restricted: null, eat_in: eatin, extras: [ warm ], warm_ok: true, payment: cashless, cashless_result: unknown }
+    expect:
+      result: r_pay_unknown
+      asked: [ danger, scanned, restricted, eat_in, extras, warm_ok, payment, cashless_result ]
+  - name: 6 20 歳以上に見えるが、20 歳未満が飲むと分かっている酒
+    answers: { danger: false, scanned: true, restricted: [ alcohol, tobacco ], looks_young: false, for_minor: true, eat_in: none, extras: null, payment: cashless, cashless_result: done }
+    expect:
+      result: r_done
+      asked: [ danger, scanned, restricted, looks_young, for_minor, eat_in, extras, payment, cashless_result ]
+      not_asked: [ id20 ]
+      vars: { removed: 1 }
+  - name: 7 たばこは確認でき、成人向け雑誌は 18 歳未満
+    answers: { danger: false, scanned: true, restricted: [ tobacco, adult ], looks_young: true, id20: ok, looks_u18: true, id18: ng, eat_in: takeout, extras: null, payment: voucher, voucher_ok: false }
+    expect:
+      result: r_requote
+      asked: [ danger, scanned, restricted, looks_young, id20, looks_u18, id18, eat_in, extras, payment, voucher_ok ]
+      not_asked: [ for_minor, others ]
+  - name: 8 カードが否決
+    answers: { danger: false, scanned: true, restricted: null, eat_in: takeout, extras: null, payment: cashless, cashless_result: declined }
+    expect:
+      result: r_declined
+      asked: [ danger, scanned, restricted, eat_in, extras, payment, cashless_result ]
+  - name: 9 現金の釣銭が合わない
+    answers: { danger: false, scanned: true, restricted: null, eat_in: takeout, extras: null, payment: cash, cash_result: trouble }
+    expect:
+      result: r_cash_trouble
+      asked: [ danger, scanned, restricted, eat_in, extras, payment, cash_result ]
+  - name: 10 商品の登録が終わっていない
+    answers: { danger: false, scanned: false }
+    expect:
+      result: r_hold_scan
+      asked: [ danger, scanned ]
