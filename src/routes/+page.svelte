@@ -5,6 +5,7 @@
 	import LayoutTemplate from '@lucide/svelte/icons/layout-template';
 	import Copy from '@lucide/svelte/icons/copy';
 	import BookOpen from '@lucide/svelte/icons/book-open';
+	import Download from '@lucide/svelte/icons/download';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Menu from '@lucide/svelte/icons/menu';
 	import Settings from '@lucide/svelte/icons/settings';
@@ -506,6 +507,19 @@
 				<div class="menu nav-menu" role="menu">
 					<button role="menuitem" onclick={() => openPage('settings')}><Settings size={15} />設定</button>
 					<button role="menuitem" onclick={() => openPage('docs')}><BookOpen size={15} />ドキュメント</button>
+					{#if !__SINGLE__}
+						<!-- デプロイのたびに最新でビルドして build/decgraph.html に置いている(scripts/deploy.mjs)。
+						     Cloudflare は .html を拡張子なしの URL へ転送するので、はじめからそちらを指す -->
+						<a
+							role="menuitem"
+							href="/decgraph"
+							download="decgraph.html"
+							title="JS・CSSを埋め込んだ1枚のHTML。ダブルクリックで開くだけで、オフラインでも動きます"
+							onclick={() => (showMenu = false)}
+						>
+							<Download size={15} />単一HTML版をダウンロード
+						</a>
+					{/if}
 				</div>
 			{/if}
 		</div>
@@ -888,7 +902,8 @@
 		background: var(--surface);
 		box-shadow: var(--shadow);
 	}
-	.menu > button {
+	.menu > button,
+	.menu > a {
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
@@ -900,7 +915,12 @@
 		text-align: left;
 		cursor: pointer;
 	}
-	.menu > button:hover {
+	.menu > a {
+		color: inherit;
+		text-decoration: none;
+	}
+	.menu > button:hover,
+	.menu > a:hover {
 		background: var(--accent-softer);
 	}
 	.menu strong {
@@ -921,9 +941,10 @@
 		color: var(--text-2);
 	}
 	.nav-menu {
-		width: 200px;
+		width: 230px;
 	}
-	.nav-menu > button {
+	.nav-menu > button,
+	.nav-menu > a {
 		flex-direction: row;
 		align-items: center;
 		gap: 10px;

@@ -30,6 +30,8 @@ export default defineConfig({
 			})
 		})
 	],
+	// 単体HTMLの中では、自分自身をダウンロードするメニューを出さない
+	define: { __SINGLE__: JSON.stringify(single) },
 	test: {
 		include: ['src/**/*.test.ts']
 	}

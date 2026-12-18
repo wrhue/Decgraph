@@ -74,7 +74,7 @@ hobbies:
 | `npm run check` | 型チェック |
 | `npm run build` | 静的サイトを `build/` に出力 |
 | `npm run build:single` | JS・CSS・アイコンをすべて埋め込んだ単体HTMLを `dist-single/decgraph.html` に出力。ファイルをダブルクリックで開くだけで動く |
-| `npm run deploy` | ビルドして Cloudflare Workers(静的アセット)にデプロイ。設定は `wrangler.jsonc` |
+| `npm run deploy` | 通常版と単体HTML版を最新のソースでビルドし、単体HTMLを `build/decgraph.html` として同梱して Cloudflare Workers(静的アセット)にデプロイ(`scripts/deploy.mjs`)。メニューの「単一HTML版をダウンロード」はこのファイルを指す。設定は `wrangler.jsonc` |
 
 公開先: https://decgraph.wrhue.workers.dev
 
