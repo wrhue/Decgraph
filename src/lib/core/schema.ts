@@ -39,6 +39,48 @@ const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
 const isScalarValue = (v: unknown): v is Scalar =>
 	typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** 文中の {{ 式 }}(判定の文でだけ計算される) */
+const HAS_TEMPLATE = /\{\{.+?\}\}/;
+/** 文字列・数値・真偽値を文字にする(`label: 2026` のように数字だけ書いても文として読む) */
+const asText = (v: unknown): string | undefined => (isScalarValue(v) ? String(v) : undefined);
+
+/** 2 つの名前の違い(編集距離)。打ち間違いの候補を出すのに使う */
+function distance(a: string, b: string): number {
+	const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+	for (let j = 1; j <= b.length; j++) d[0][j] = j;
+	for (let i = 1; i <= a.length; i++) {
+		for (let j = 1; j <= b.length; j++) {
+			d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+		}
+	}
+	return d[a.length][b.length];
+}
+
+/**
+ * 使えないキーの説明。打ち間違いは黙って無視されるので知らせる(スキーマYAMLとテストケースYAMLで共通)。
+ * 使えるキーだけなら空の配列
+ */
+export function unknownKeys(rec: Record<string, unknown>, allowed: readonly string[], where: string): string[] {
+	return Object.keys(rec)
+		.filter((k) => !allowed.includes(k))
+		.map((k) => {
+			// 短い名前は 1〜2 文字違うだけで別のキーに届いてしまうので、候補を出さない
+			const limit = k.length <= 2 ? 0 : k.length <= 4 ? 1 : 2;
+			const near = allowed.find((a) => distance(a, k) <= limit);
+			const hint = near ? `「${near}」の打ち間違いではありませんか?` : `使えるキー: ${allowed.join(', ')}`;
+			return `${where}: 「${k}」というキーは使えないため、無視されます(${hint})`;
+		});
+}
+
+const TOP_KEYS = ['id', 'version', 'title', 'strict', 'params', 'vars', 'nodes', 'edges'];
+const NODE_KEYS = ['id', 'type', 'label', 'description', 'pos'];
+const TYPE_KEYS: Record<string, string[]> = {
+	question: ['help', 'answer', 'options', 'required', 'min', 'max', 'pattern'],
+	count: ['var', 'by', 'set'],
+	interrupt: ['when']
+};
+
 export function outEdges(schema: Schema, id: string): EdgeDef[] {
 	return schema.edges.filter((e) => e.from === id);
 }
@@ -137,6 +179,10 @@ export function parseSchema(text: string): ParseResult {
 		return { schema: null, problems };
 	}
 
+	const keys = (rec: Rec, allowed: readonly string[], where: string, at: Partial<Problem> = {}) =>
+		unknownKeys(rec, allowed, where).forEach((m) => warn(m, at));
+	keys(raw, TOP_KEYS, 'スキーマ');
+
 	const id = typeof raw.id === 'string' ? raw.id : '';
 	if (!UID_RE.test(id)) err(`id(グラフ名)は${UID_HINT}で指定してください`);
 
@@ -172,6 +218,7 @@ export function parseSchema(text: string): ParseResult {
 			err(`パラメーター「${name}」は { type, default } の形で指定してください`);
 			continue;
 		}
+		keys(def, ['type', 'default', 'label'], `パラメーター「${name}」`);
 		let type = def.type as ParamType;
 		if (!PARAM_TYPES.includes(type)) {
 			err(`パラメーター「${name}」の type は ${PARAM_TYPES.join(' / ')} のいずれかです`);
@@ -187,7 +234,7 @@ export function parseSchema(text: string): ParseResult {
 			name,
 			type,
 			default: dflt,
-			label: typeof def.label === 'string' ? def.label : undefined
+			label: asText(def.label)
 		});
 	}
 
@@ -203,13 +250,14 @@ export function parseSchema(text: string): ParseResult {
 		}
 		// `risk: 0` の省略形も許す
 		const d = isRec(def) ? def : { default: def };
+		keys(d, ['default', 'label'], `変数「${name}」`);
 		if (d.default !== undefined && d.default !== null && typeof d.default !== 'number') {
 			err(`変数「${name}」の default は数値で指定してください`);
 		}
 		vars.push({
 			name,
 			default: typeof d.default === 'number' ? d.default : 0,
-			label: typeof d.label === 'string' ? d.label : undefined
+			label: asText(d.label)
 		});
 	}
 
@@ -229,11 +277,18 @@ export function parseSchema(text: string): ParseResult {
 		if (!NODE_TYPES.includes(type as string)) {
 			return err(`「${nid}」の type は ${NODE_TYPES.join(' / ')} のいずれかです`);
 		}
+		keys(n, [...NODE_KEYS, ...(TYPE_KEYS[type as string] ?? [])], `「${nid}」`, { node: nid });
+		for (const k of ['label', 'description', 'help'] as const) {
+			if (n[k] != null && !isScalarValue(n[k])) err(`「${nid}」の ${k} は文字で指定してください`, { node: nid });
+		}
+		if (n.required !== undefined && typeof n.required !== 'boolean') {
+			err(`「${nid}」の required は true か false で指定してください`, { node: nid });
+		}
 		const node: NodeDef = {
 			id: nid,
 			type: type as NodeDef['type'],
-			label: typeof n.label === 'string' ? n.label : undefined,
-			description: typeof n.description === 'string' ? n.description : undefined,
+			label: asText(n.label),
+			description: asText(n.description),
 			required: n.required !== false
 		};
 		if (n.pos !== undefined) {
@@ -289,11 +344,14 @@ export function parseSchema(text: string): ParseResult {
 			}
 		}
 		if (type === 'question') {
-			if (typeof n.help === 'string') node.help = n.help;
+			node.help = asText(n.help);
 			node.answer = n.answer as AnswerType;
 			if (!ANSWER_TYPES.includes(node.answer)) {
 				err(`「${nid}」の answer は ${ANSWER_TYPES.join(' / ')} のいずれかです`, { node: nid });
 				node.answer = 'text';
+			}
+			if (n.options !== undefined && node.answer !== 'select' && node.answer !== 'multi_select') {
+				warn(`「${nid}」: options は select / multi_select の設問にだけ書けます。${node.answer} の設問では無視されます`, { node: nid });
 			}
 			if (node.answer === 'select' || node.answer === 'multi_select') {
 				const options: Option[] = [];
@@ -301,6 +359,7 @@ export function parseSchema(text: string): ParseResult {
 					if (typeof o === 'string' || typeof o === 'number') {
 						options.push({ value: o, label: String(o) });
 					} else if (isRec(o) && (typeof o.value === 'string' || typeof o.value === 'number')) {
+						keys(o, ['value', 'label', 'help', 'data'], `「${nid}」の選択肢「${o.value}」`, { node: nid });
 						const data = isRec(o.data) ? Object.entries(o.data) : [];
 						if (o.data !== undefined && (!isRec(o.data) || data.some(([, v]) => !isScalarValue(v)))) {
 							err(`「${nid}」の選択肢「${o.value}」の data は「名前: 値」のマッピングにしてください`, { node: nid });
@@ -317,6 +376,9 @@ export function parseSchema(text: string): ParseResult {
 					}
 				}
 				if (!options.length) err(`「${nid}」には options が1つ以上必要です`, { node: nid });
+				// 同じ value が 2 つあると、どちらを選んだか区別できない
+				const dup = options.map((o) => o.value).filter((v, i, all) => all.indexOf(v) !== i);
+				if (dup.length) err(`「${nid}」の選択肢の value「${[...new Set(dup)].join('、')}」が重複しています`, { node: nid });
 				node.options = options;
 			}
 			// 入力のチェック
@@ -346,6 +408,13 @@ export function parseSchema(text: string): ParseResult {
 				}
 			}
 		}
+		// {{ 式 }} が計算されるのは判定の文だけ。ほかの場所に書くと、そのまま表示される
+		if (type !== 'result') {
+			const texts = [node.label, node.description, node.help, ...(node.options ?? []).flatMap((o) => [o.label, o.help])];
+			if (texts.some((t) => t && HAS_TEMPLATE.test(t))) {
+				warn(`「${nid}」: {{ }} が計算されるのは判定(result)の label と description だけです。ここではそのまま表示されます`, { node: nid });
+			}
+		}
 		nodes.push(node);
 		byId.set(nid, node);
 	});
@@ -363,6 +432,7 @@ export function parseSchema(text: string): ParseResult {
 		if (!byId.has(to)) return err(`edges[${i}]: to「${to}」というノードはありません`);
 		// グラフ上で、線と出どころのノードの両方に印を付ける
 		const at = { edge: i, node: from };
+		keys(e, ['from', 'to', 'when'], `${from} → ${to}`, at);
 		const when = isScalarValue(e.when) ? String(e.when).trim() : undefined;
 		const edge: EdgeDef = { index: i, from, to, when, isElse: when === 'else' };
 		const name = `${from} → ${to}`;
@@ -528,7 +598,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 	// --- 値の種類。書き間違い(選択肢に無い値、数値と文字列の比較、文字列の計算など)は、
 	// 実行すると黙って「当てはまらない」「—」「何もしない」になるので、ここで知らせる
 	type T = 'number' | 'string' | 'boolean' | 'list' | 'unknown';
-	type Kind = { t: T; sel?: boolean; name?: string; values?: Scalar[] };
+	type Kind = { t: T; sel?: boolean; /** 日付(YYYY-MM-DD の文字列) */ date?: boolean; name?: string; values?: Scalar[] };
 	const PARAM_KIND = { text: 'string', number: 'number', boolean: 'boolean' } as const;
 	const ANSWER_KIND = { text: 'string', date: 'string', number: 'number', boolean: 'boolean', select: 'string', multi_select: 'list' } as const;
 	const KIND_JA: Record<T, string> = { number: '数値', string: '文字列', boolean: '「はい/いいえ」の値', list: '複数選択', unknown: '' };
@@ -551,7 +621,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 			case 'cmp':
 				return { t: 'boolean', name: '条件の結果' };
 			case 'call':
-				return { t: e.fn === 'today' ? 'string' : 'number', name: `${e.fn}()` };
+				return e.fn === 'today' ? { t: 'string', date: true, name: 'today()' } : { t: 'number', name: `${e.fn}()` };
 			case 'cond': {
 				const a = kindOf(e.a).t;
 				const b = kindOf(e.b).t;
@@ -572,20 +642,25 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		}
 		const values = q.options?.map((o) => o.value);
 		if (q.answer === 'select') return { t: kindOfValues(values ?? []), sel: true, name: e.name, values };
-		return { t: ANSWER_KIND[q.answer], name: e.name, values };
+		return { t: ANSWER_KIND[q.answer], date: q.answer === 'date', name: e.name, values };
 	};
+	/** 日付の場所に書いた文字列が YYYY-MM-DD の形か */
+	const badDate = (e: Expr) => e.k === 'lit' && typeof e.value === 'string' && !DATE_RE.test(e.value);
 	const quote = (v: Scalar) => (typeof v === 'string' ? `"${v}"` : String(v));
 	const show = (e: Expr, k: Kind) => (e.k === 'lit' ? quote(e.value) : `「${k.name ?? '式'}」`);
 	/** 種類がわかっていて、want と違うか */
 	const isNot = (k: Kind, want: T) => k.t !== 'unknown' && k.t !== want;
 	/** 条件(はい/いいえ)の場所に、ほかの種類の値が来ていないか */
 	const needBool = (e: Expr, where: string, at: Partial<Problem>) => {
+		// 「? :」は、枝のどちらも条件になっていなければならない
+		if (e.k === 'cond') return [e.a, e.b].forEach((x) => needBool(x, where, at));
 		const k = kindOf(e);
 		if (!isNot(k, 'boolean')) return;
 		const how = k.t === 'number' ? '(例: `x > 0`)' : k.t === 'list' ? '(例: `x contains "値"`)' : '(例: `x == "値"`)';
 		err(`${where}: ${show(e, k)}は${KIND_JA[k.t]}なので、そのままでは条件になりません。比べる式にしてください${how}`, at);
 	};
 	const needNum = (e: Expr, where: string, at: Partial<Problem>, what: string) => {
+		if (e.k === 'cond') return [e.a, e.b].forEach((x) => needNum(x, where, at, what));
 		const k = kindOf(e);
 		if (!isNot(k, 'number')) return;
 		const hint = k.t === 'string' ? '。文字をつなげることはできません(判定の文では {{ }} を分けて書きます)' : '';
@@ -610,6 +685,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 			case 'arith':
 				needNum(e.l, where, at, '計算(+ - * /)');
 				needNum(e.r, where, at, '計算(+ - * /)');
+				if (e.op === '/' && e.r.k === 'lit' && e.r.value === 0) err(`${where}: 0 で割っています。結果が「なし」になります`, at);
 				checkTypes(e.l, where, at);
 				return checkTypes(e.r, where, at);
 			case 'call':
@@ -623,6 +699,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 					for (const a of e.args) {
 						const k = kindOf(a);
 						if (isNot(k, 'string')) err(`${where}: years_between() には日付を渡します(${show(a, k)}は${KIND_JA[k.t]})`, at);
+						else if (badDate(a)) err(`${where}: years_between() の日付 ${show(a, k)} は "2026-01-31" の形(YYYY-MM-DD)で書きます`, at);
 					}
 				}
 				return;
@@ -651,6 +728,12 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 			}
 		}
 		if (l.t === 'unknown' || r.t === 'unknown') return;
+		// 日付は文字列として比べるので、形が違うと大小が狂う
+		for (const [d, x, xk] of [[l, e.r, r], [r, e.l, l]] as const) {
+			if (d.date && e.op !== 'contains' && badDate(x)) {
+				return err(`${where}: 「${d.name}」は日付なので、${show(x, xk)} ではなく "2026-01-31" の形(YYYY-MM-DD)で比べます`, at);
+			}
+		}
 		if (e.op === 'contains') {
 			if (l.t === 'list') {
 				if (r.t === 'list' || r.t === 'boolean') err(`${where}: contains の右には、選択肢の値を 1 つ書きます`, at);
@@ -689,6 +772,9 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 					err(`${where}: 「${ref.name}.${prop}」の「${ref.name}」は選択肢のある設問(select / multi_select)ではありません`, at);
 				} else if (missing.length) {
 					err(`${where}: 「${ref.name}」の選択肢 ${missing.join('、')} に data の「${prop}」がありません`, at);
+				} else if (node.answer === 'multi_select' && node.options.some((o) => typeof o.data?.[prop] !== 'number')) {
+					// 複数選択は、選んだものの data を合計する
+					err(`${where}: 「${ref.name}.${prop}」は複数選択の data なので、数値だけ読めます(選んだものの合計になります)`, at);
 				}
 			}
 			if (node.type !== 'question') {

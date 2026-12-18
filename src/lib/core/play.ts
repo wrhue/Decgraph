@@ -294,6 +294,31 @@ export function normalizeAnswer(v: Value | undefined): Value {
 /** 問題なければ null、あればエラーメッセージ */
 export function checkAnswer(node: NodeDef, v: Value): string | null {
 	if (isEmpty(v)) return node.required ? 'この設問は必須です' : null;
+	// 設問の種類に合わない値。回答の途中でスキーマを書き換えたときの古い回答や、テストケースの書き間違いで起きる
+	const values = node.options?.map((o) => o.value) ?? [];
+	const inOptions = (x: unknown) => values.includes(x as never);
+	switch (node.answer) {
+		case 'number':
+			if (typeof v !== 'number') return '数値で入力してください';
+			break;
+		case 'boolean':
+			if (typeof v !== 'boolean') return 'はい か いいえ を選んでください';
+			break;
+		case 'select':
+			if (!inOptions(v)) return '選択肢から選んでください';
+			break;
+		case 'multi_select':
+			if (!Array.isArray(v) || !v.every(inOptions)) return '選択肢から選んでください';
+			break;
+		case 'date':
+			if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) {
+				return '日付を YYYY-MM-DD の形で入力してください';
+			}
+			break;
+		case 'text':
+			if (typeof v !== 'string') return '文字で入力してください';
+			break;
+	}
 	const date = node.answer === 'date';
 	if (node.min !== undefined && typeof v === typeof node.min && (v as number | string) < node.min) {
 		return date ? `${node.min} 以降の日付を入力してください` : `${node.min} 以上で入力してください`;

@@ -16,6 +16,7 @@
 
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { breakdown, checkAnswer, outcomeText, walk, type WalkResult } from './play';
+import { unknownKeys } from './schema';
 import type { Schema, Value } from './types';
 
 export interface Expect {
@@ -67,6 +68,8 @@ export function parseTests(text: string): TestFile {
 		problems.push('テストケースYAMLは「schema」と「tests」を持つマッピングにしてください');
 		return out;
 	}
+	// 打ち間違えたキーは黙って無視され、何も確かめないまま「成功」になるので知らせる
+	problems.push(...unknownKeys(raw, ['schema', 'tests'], 'テストケースYAML'));
 	if (raw.schema != null) out.schemaId = String(raw.schema);
 	if (raw.tests == null) return out;
 	if (!Array.isArray(raw.tests)) {
@@ -83,6 +86,7 @@ export function parseTests(text: string): TestFile {
 			problems.push(`${i + 1} 番目のテストケースがマッピングになっていません`);
 			return;
 		}
+		problems.push(...unknownKeys(t, ['name', 'params', 'today', 'answers', 'expect'], `「${name}」`));
 		const answers: Record<string, Value> = {};
 		const params: Record<string, Value> = {};
 		for (const [key, target, what] of [
@@ -102,6 +106,11 @@ export function parseTests(text: string): TestFile {
 		}
 		const e = isRec(t.expect) ? t.expect : {};
 		if (t.expect != null && !isRec(t.expect)) problems.push(`「${name}」の expect はマッピングにしてください`);
+		problems.push(...unknownKeys(e, ['result', 'interrupted_by', 'vars', 'asked', 'not_asked', 'text'], `「${name}」の expect`));
+		for (const k of ['asked', 'not_asked'] as const) {
+			if (e[k] != null && !Array.isArray(e[k])) problems.push(`「${name}」の expect.${k} は設問 id の配列にしてください(例: [age, plan])`);
+		}
+		if (e.vars != null && !isRec(e.vars)) problems.push(`「${name}」の expect.vars は「変数名: 値」のマッピングにしてください`);
 		const expect: Expect = {};
 		if ('result' in e) expect.result = e.result == null ? null : String(e.result);
 		if ('interrupted_by' in e) expect.interrupted_by = e.interrupted_by == null ? null : String(e.interrupted_by);
@@ -112,8 +121,8 @@ export function parseTests(text: string): TestFile {
 				else problems.push(`「${name}」の expect.vars の「${k}」は数値にしてください`);
 			}
 		}
-		if ('asked' in e) expect.asked = strList(e.asked);
-		if ('not_asked' in e) expect.not_asked = strList(e.not_asked);
+		if (Array.isArray(e.asked)) expect.asked = strList(e.asked);
+		if (Array.isArray(e.not_asked)) expect.not_asked = strList(e.not_asked);
 		if (e.text != null) expect.text = String(e.text);
 		const today = typeof t.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.today) ? t.today : undefined;
 		if (t.today != null && !today) problems.push(`「${name}」の today は YYYY-MM-DD で書いてください`);
@@ -190,7 +199,8 @@ export function runTest(schema: Schema, t: TestCase): TestRun {
 	// 聞かれた設問の回答が、回答画面でも通るか(必須なのに書かれていない、min / max / pattern に合わない)
 	for (const id of w.answered) {
 		const problem = checkAnswer(byId.get(id)!, t.answers[id] ?? null);
-		if (problem) fail(`回答 ${id}`, '回答画面で入力できる値', `${show(t.answers[id])}: ${problem}`);
+		// 種類の違いは上で知らせてある
+		if (problem && !checks.some((c) => c.label === `回答 ${id}`)) fail(`回答 ${id}`, '回答画面で入力できる値', `${show(t.answers[id])}: ${problem}`);
 	}
 	for (const s of w.steps) {
 		if (s.skipped) notes.push(`加算「${s.node}」の式が数値にならなかった(未回答の値を含むなど)ため、$${s.var} は変わっていません`);
@@ -199,6 +209,13 @@ export function runTest(schema: Schema, t: TestCase): TestRun {
 	if (unused.length) notes.push(`聞かれなかった設問の回答は使われていません: ${unused.join(', ')}`);
 
 	const ex = t.expect;
+	// 期待に書いた id の打ち間違い。存在しない設問は「聞かれない」が必ず成り立ってしまう
+	for (const id of [...(ex.asked ?? []), ...(ex.not_asked ?? [])]) {
+		if (byId.get(id)?.type !== 'question') fail(`期待の設問 ${id}`, 'スキーマにある設問', '設問がありません');
+	}
+	for (const [key, id, type] of [['result', ex.result, 'result'], ['interrupted_by', ex.interrupted_by, 'interrupt']] as const) {
+		if (id != null && byId.get(id)?.type !== type) fail(`期待の ${key} ${id}`, `スキーマにある${type === 'result' ? '判定' : '割り込み'}`, 'ありません');
+	}
 	const check = (label: string, expected: string, actual: string, ok = expected === actual) =>
 		checks.push({ label, expected, actual, ok });
 	if ('result' in ex) check('判定', show(ex.result), show(w.outcome?.id ?? null));

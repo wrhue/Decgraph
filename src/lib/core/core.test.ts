@@ -789,7 +789,7 @@ describe('テストケースYAML', () => {
 `);
 		const r = runTest(sc, f.tests[0]);
 		expect(r.ok).toBe(false);
-		expect(r.checks.filter((c) => !c.ok).map((c) => c.label)).toEqual(['判定', '聞かれる設問', '聞かれない設問']);
+		expect(r.checks.filter((c) => !c.ok).map((c) => c.label)).toEqual(['期待の result r_none', '判定', '聞かれる設問', '聞かれない設問']);
 		expect(f.tests[0].range).not.toBeNull();
 	});
 	it('回答の値の誤りと、必須の設問の回答漏れを見つける', () => {
@@ -1442,5 +1442,122 @@ edges:
 		const s = parseSchema(base('true', '1', '{{ yes }}/{{ num > 9 }}')).schema!;
 		const w = walk(s, {}, { num: 5, txt: 'a', yes: true, sel: 'a', nsel: 1, mul: [], day: '2000-01-01' }, Infinity);
 		expect(outcomeText(s, {}, w, w.outcome?.description)).toBe('はい/いいえ');
+	});
+});
+
+describe('黙って無視・誤判定される書き方を見つける(検証と実行の食い違い)', () => {
+	const mk = (o: { q?: string; when?: string; top?: string; extra?: string }) => `
+id: p
+version: '1'
+${o.top ?? ''}
+nodes:
+  - { id: s, type: start }
+  - { id: yes, type: question, answer: boolean }
+  - { id: num, type: question, answer: number }
+  - { id: day, type: question, answer: date }
+  - { id: sel, type: question, answer: select, options: [{ value: a, label: A }, { value: b, label: B }] }
+  - { id: mul, type: question, answer: multi_select, options: [{ value: a, label: A, data: { tag: x, w: 1 } }, { value: b, label: B, data: { tag: y, w: 2 } }] }
+${o.q ?? ''}
+  - { id: m, type: match }
+  - { id: r1, type: result, label: hit }
+  - { id: r2, type: result, label: miss }
+edges:
+  - { from: s, to: yes }
+  - { from: yes, to: num }
+  - { from: num, to: day }
+  - { from: day, to: sel }
+  - { from: sel, to: mul }
+  - { from: mul, to: m }
+  - { from: m, to: r1, when: '${o.when ?? 'true'}' }
+  - { from: m, to: r2, when: else }
+${o.extra ?? ''}
+`;
+	const all = (o: Parameters<typeof mk>[0]) => parseSchema(mk(o)).problems.map((p) => `${p.level}:${p.message}`).join('\n');
+
+	it('使えないキー(打ち間違い)は注意になり、近い名前を示す', () => {
+		expect(all({ q: '  - { id: x, type: question, answer: text, requred: false }' })).toContain('warning:「x」: 「requred」というキーは使えないため、無視されます(「required」の打ち間違い');
+		expect(all({ top: 'param:\n  a: { type: number, default: 1 }' })).toContain('「params」の打ち間違い');
+		expect(all({ top: 'params:\n  a: { type: number, defualt: 1 }' })).toContain('「default」の打ち間違い');
+		expect(all({ extra: '  - { from: m, to: r2, whn: "yes" }' })).toContain('「when」の打ち間違い');
+		expect(all({ q: '  - { id: x, type: question, answer: select, options: [{ value: a, lable: A }] }' })).toContain('「label」の打ち間違い');
+		// ほかの種類のノードのキー。短い名前には、見当違いの候補を出さない
+		const other = all({ q: '  - { id: x, type: question, answer: text, by: 2 }' });
+		expect(other).toContain('「by」というキーは使えない');
+		expect(other).not.toContain('「id」の打ち間違い');
+	});
+	it('種類に合わない項目・値を知らせる', () => {
+		expect(all({ q: '  - { id: x, type: question, answer: text, options: [a, b] }' })).toContain('options は select / multi_select');
+		expect(all({ q: '  - { id: x, type: question, answer: text, required: "false" }' })).toContain('error:「x」の required は true か false');
+		expect(all({ q: '  - { id: x, type: question, answer: select, options: [{ value: a, label: A }, { value: a, label: B }] }' })).toContain('error:「x」の選択肢の value「a」が重複');
+		expect(all({ q: '  - { id: x, type: question, answer: text, label: "合計 {{ num }} 円" }' })).toContain('{{ }} が計算されるのは判定');
+	});
+	it('label に数字だけ書いても、文として読む', () => {
+		const s = parseSchema(mk({ q: '  - { id: x, type: question, answer: text, label: 2026 }' })).schema!;
+		expect(s.nodes.find((n) => n.id === 'x')!.label).toBe('2026');
+	});
+	it('式: 日付の形、複数選択の data、「? :」の枝、0 で割る', () => {
+		expect(all({ when: 'day < "2001/01/01"' })).toContain('「day」は日付なので');
+		expect(all({ when: 'day > "abc"' })).toContain('「day」は日付なので');
+		expect(all({ when: 'years_between("2020-1-1", today()) > 0' })).toContain('years_between() の日付');
+		expect(all({ when: 'mul.tag == "x"' })).toContain('複数選択の data なので、数値だけ');
+		expect(all({ when: 'yes ? 1 : false' })).toContain('そのままでは条件になりません');
+		expect(all({ when: '(yes ? "a" : 1) + 1 > 0' })).toContain('計算(+ - * /)に使えません');
+		expect(all({ when: 'num / 0 > 1' })).toContain('0 で割っています');
+	});
+	it('正しい書き方は、これまで通り問題なし', () => {
+		for (const when of [
+			'day < "2001-01-01"',
+			'day >= today()',
+			'years_between(day, "2026-01-31") > 18',
+			'mul.w > 1',
+			'yes ? num > 1 : sel == "a"',
+			'(yes ? 2 : 1) * num > 3',
+			'num / 2 > 1'
+		]) {
+			expect(all({ when }), when).toBe('');
+		}
+	});
+	it('回答の値: 設問の種類に合わない値は通さない', () => {
+		const s = parseSchema(mk({})).schema!;
+		const q = (id: string) => s.nodes.find((n) => n.id === id)!;
+		expect(checkAnswer(q('sel'), 'zzz')).toContain('選択肢');
+		expect(checkAnswer(q('mul'), ['a', 'zzz'])).toContain('選択肢');
+		expect(checkAnswer(q('num'), 'abc')).toContain('数値');
+		expect(checkAnswer(q('yes'), 'true')).toContain('はい');
+		expect(checkAnswer(q('day'), '2020/1/1')).toContain('YYYY-MM-DD');
+		for (const [id, v] of [['sel', 'a'], ['mul', ['a', 'b']], ['num', 0], ['yes', false], ['day', '2020-01-01']] as const) {
+			expect(checkAnswer(q(id), v as Value), id).toBeNull();
+		}
+		// 一画面: スキーマを書き換えて選択肢から消えた古い回答では、判定まで進まない
+		const ok = { yes: true, num: 5, day: '2000-01-02', sel: 'a', mul: ['a'] };
+		expect(walkForm(s, {}, ok).outcome?.id).toBe('r1');
+		const stale = walkForm(s, {}, { ...ok, sel: 'zzz' });
+		expect(stale.outcome ?? null).toBeNull();
+		expect(stale.pending).toEqual(['sel']);
+	});
+	it('テストケースYAML: 打ち間違えたキーや id で、何も確かめずに成功にしない', () => {
+		const s = parseSchema(mk({})).schema!;
+		const f = parseTests(`schema: p
+tests:
+  - name: t1
+    answer: { yes: true }
+    answers: { yes: true, num: 5, day: "2020-01-01", sel: a, mul: [a] }
+    expect: { reslt: r2, asked: yes, not_asked: [nothing_here], interrupted_by: r1 }
+`);
+		const text = f.problems.join('\n');
+		expect(text).toContain('「answer」というキーは使えない');
+		expect(text).toContain('「result」の打ち間違い');
+		expect(text).toContain('expect.asked は設問 id の配列');
+		const r = runTest(s, f.tests[0]);
+		expect(r.ok).toBe(false);
+		const bad = r.checks.filter((c) => !c.ok).map((c) => c.label);
+		expect(bad).toContain('期待の設問 nothing_here');
+		expect(bad).toContain('期待の interrupted_by r1');
+	});
+	it('テストケースYAML: 回答の種類の違いは 1 回だけ知らせる', () => {
+		const s = parseSchema(mk({})).schema!;
+		const f = parseTests(`tests:\n  - name: t\n    answers: { yes: true, num: "5", day: "2020-01-01", sel: a, mul: [a] }\n`);
+		const r = runTest(s, f.tests[0]);
+		expect(r.checks.filter((c) => c.label === '回答 num')).toHaveLength(1);
 	});
 });
