@@ -768,7 +768,7 @@ edges:
 
 describe('テストケースYAML', () => {
 	const load = (f: string) => readFileSync(`src/lib/templates/${f}`, 'utf8');
-	it.each(['license', 'car_insurance', 'survey'])('テンプレート %s のテストケースはすべて成功する', (f) => {
+	it.each(['license', 'car_insurance', 'expo', 'survey'])('テンプレート %s のテストケースはすべて成功する', (f) => {
 		const sc = parseSchema(load(`${f}.yaml`)).schema!;
 		const file = parseTests(load(`${f}.tests.yaml`));
 		expect(file.problems).toEqual([]);

@@ -1,0 +1,299 @@
+# 展示会アンケート(架空)
+#
+# Kumo Tech Expo は架空の展示会です。実在の催し・会社とは関係ありません。
+# 最初に回答者の立場(参加者・出展者・メディア)で大きく 3 つに分け、
+# 立場ごとの質問のあと、合流ノード to_common で束ねて全員に共通の質問をする。
+# 最後に「勧める可能性」(0〜10)で、推奨者・中立者・批判者の 3 つの判定に分ける。
+# - 立場ごとの質問の中にも、小さな分岐が 1〜2 か所ある(導入検討なら時期を聞く、目標を下回ったら理由を聞く など)
+# - 出展者の「早期申込割引」の案内は、パラメーター ::early_bird が true のときだけ聞く
+id: expo_survey
+version: 2026.12
+title: Kumo Tech Expo 2026 アンケート(架空)
+strict: false
+
+params:
+  early_bird:
+    type: boolean
+    default: true
+    label: 次回の早期申込割引を受付中
+
+nodes:
+  - id: start
+    type: start
+
+  # ---------------------------------------------------------------- 立場
+  - id: role
+    type: question
+    label: 今回、どのような立場で参加しましたか?
+    answer: select
+    options:
+      - { value: visitor, label: 参加者(来場者) }
+      - { value: exhibitor, label: 出展者 }
+      - { value: media, label: メディア(取材・報道), help: 記者・編集者・カメラマンなど、取材のために来場した方です。 }
+  - id: role_gate
+    type: match
+
+  # ---------------------------------------------------------------- 参加者
+  - id: v_purpose
+    type: question
+    label: 来場の主な目的は?
+    answer: select
+    options:
+      - { value: info, label: 情報収集 }
+      - { value: select, label: 製品・サービスの導入検討 }
+      - { value: meeting, label: 商談・取引先探し }
+      - { value: trend, label: 技術動向の把握 }
+      - { value: other, label: その他 }
+  - id: v_job
+    type: question
+    label: あなたの役職は?
+    answer: select
+    options:
+      - { value: exec, label: 経営者・役員 }
+      - { value: manager, label: 管理職 }
+      - { value: staff, label: 担当者 }
+      - { value: student, label: 学生 }
+      - { value: other, label: その他 }
+  - id: v_gate
+    type: match
+  - id: v_timing
+    type: question
+    label: 導入・取引を始める時期の目安は?
+    answer: select
+    options:
+      - { value: m3, label: 3 か月以内 }
+      - { value: m6, label: 半年以内 }
+      - { value: y1, label: 1 年以内 }
+      - { value: undecided, label: 未定 }
+  - id: v_contact
+    type: question
+    label: 立ち寄ったブースの出展者から、連絡を受けてもよいですか?
+    help: 「はい」の場合、名刺交換をした出展者にだけ連絡先をお伝えします。
+    answer: boolean
+  - id: v_career
+    type: question
+    label: 出展企業の採用情報を受け取りたいですか?
+    answer: boolean
+  - id: v_booths
+    type: question
+    label: 立ち寄ったブースはいくつですか?
+    description: だいたいの数で構いません。
+    answer: number
+    min: 0
+    max: 300
+  - id: v_found
+    type: question
+    label: 探していた製品や情報は見つかりましたか?
+    answer: select
+    options:
+      - { value: yes, label: 見つかった }
+      - { value: partly, label: 一部見つかった }
+      - { value: no, label: 見つからなかった }
+
+  # ---------------------------------------------------------------- 出展者
+  - id: e_company
+    type: question
+    label: 出展した会社名は?
+    answer: text
+  - id: e_booth
+    type: question
+    label: ブースの大きさは?
+    answer: select
+    options:
+      - { value: s, label: 1 小間(9 m²) }
+      - { value: m, label: 2〜4 小間 }
+      - { value: l, label: 5 小間以上 }
+  - id: e_leads
+    type: question
+    label: 獲得した名刺・リードの数は?
+    answer: number
+    min: 0
+    max: 100000
+  - id: e_goal
+    type: question
+    label: 出展前に立てた目標と比べて、結果はどうでしたか?
+    answer: select
+    options:
+      - { value: over, label: 目標を上回った }
+      - { value: met, label: 目標どおり }
+      - { value: under, label: 目標を下回った }
+  - id: e_goal_gate
+    type: match
+  - id: e_reasons
+    type: question
+    label: 目標を下回った理由は?(複数可)
+    answer: multi_select
+    options:
+      - { value: audience, label: 来場者の層が合わなかった }
+      - { value: location, label: ブースの位置 }
+      - { value: promo, label: 事前の告知が足りなかった }
+      - { value: staff, label: 説明員が足りなかった }
+      - { value: other, label: その他 }
+  - id: e_next
+    type: question
+    label: 次回も出展したいですか?
+    answer: select
+    options:
+      - { value: yes, label: 出展したい }
+      - { value: maybe, label: 検討中 }
+      - { value: no, label: 出展しない }
+  - id: e_next_gate
+    type: match
+  - id: e_early
+    type: question
+    label: 次回の早期申込割引のご案内を希望しますか?
+    help: 早期に申し込むと、小間料金が 15% 割引になります。
+    answer: boolean
+
+  # ---------------------------------------------------------------- メディア
+  - id: m_outlet
+    type: question
+    label: 媒体名は?
+    answer: text
+  - id: m_type
+    type: question
+    label: 媒体の種類は?
+    answer: select
+    options:
+      - { value: paper, label: 新聞 }
+      - { value: magazine, label: 雑誌 }
+      - { value: web, label: Web メディア }
+      - { value: broadcast, label: テレビ・ラジオ }
+      - { value: other, label: その他 }
+  - id: m_press
+    type: question
+    label: プレスルームは使いやすかったですか?
+    answer: select
+    options:
+      - { value: good, label: 使いやすかった }
+      - { value: ok, label: ふつう }
+      - { value: bad, label: 使いにくかった }
+      - { value: unused, label: 使わなかった }
+  - id: m_publish
+    type: question
+    label: 記事の掲載や放送の予定はありますか?
+    answer: select
+    options:
+      - { value: yes, label: 予定あり }
+      - { value: maybe, label: 検討中 }
+      - { value: no, label: 予定なし }
+  - id: m_pub_gate
+    type: match
+  - id: m_date
+    type: question
+    label: 掲載・放送の予定日は?
+    answer: date
+  - id: m_materials
+    type: question
+    label: 事務局から提供してほしい素材は?(複数可)
+    description: 必要なものがなければ、何も選ばずに進めます。
+    answer: multi_select
+    required: false
+    options:
+      - { value: photos, label: 会場の写真 }
+      - { value: comment, label: 主催者のコメント }
+      - { value: stats, label: 来場者数などのデータ }
+      - { value: logo, label: ロゴ }
+
+  # ---------------------------------------------------------------- 全員に共通
+  - id: to_common
+    type: merge
+    label: 共通の質問へ
+  - id: satisfaction
+    type: question
+    label: 展示会全体の満足度は?
+    answer: select
+    options:
+      - { value: s5, label: とても満足 }
+      - { value: s4, label: 満足 }
+      - { value: s3, label: ふつう }
+      - { value: s2, label: 不満 }
+      - { value: s1, label: とても不満 }
+  - id: recommend
+    type: question
+    label: この展示会を、知人や同僚に勧める可能性はどれくらいですか?
+    description: 0(まったく勧めない)〜 10(ぜひ勧める)で答えてください。
+    answer: number
+    min: 0
+    max: 10
+  - id: nps_gate
+    type: match
+  - id: improve
+    type: question
+    label: とくに改善してほしい点は?
+    answer: text
+  - id: comment
+    type: question
+    label: そのほか、ご意見があればどうぞ
+    answer: text
+    required: false
+  - id: class_gate
+    type: match
+
+  # ---------------------------------------------------------------- 判定(勧める可能性で分類)
+  - id: r_promoter
+    type: result
+    label: 推奨者
+    description: '{{ role == "visitor" ? "参加者" : role == "exhibitor" ? "出展者" : "メディア" }}の回答です。勧める可能性 {{ recommend }} / 10。次回の案内を優先して送ります。'
+  - id: r_passive
+    type: result
+    label: 中立者
+    description: '{{ role == "visitor" ? "参加者" : role == "exhibitor" ? "出展者" : "メディア" }}の回答です。勧める可能性 {{ recommend }} / 10。'
+  - id: r_detractor
+    type: result
+    label: 批判者
+    description: '{{ role == "visitor" ? "参加者" : role == "exhibitor" ? "出展者" : "メディア" }}の回答です。勧める可能性 {{ recommend }} / 10。改善してほしい点を事務局で確認します。'
+
+edges:
+  - { from: start, to: role }
+  - { from: role, to: role_gate }
+  - { from: role_gate, to: v_purpose, when: 'role == "visitor"' }
+  - { from: role_gate, to: e_company, when: 'role == "exhibitor"' }
+  - { from: role_gate, to: m_outlet, when: else }
+
+  # 参加者: 導入検討・商談なら時期と連絡の可否、学生なら採用情報を聞く
+  - { from: v_purpose, to: v_job }
+  - { from: v_job, to: v_gate }
+  - { from: v_gate, to: v_timing, when: 'v_purpose == "select" || v_purpose == "meeting"' }
+  - { from: v_gate, to: v_career, when: 'v_job == "student"' }
+  - { from: v_gate, to: v_booths, when: else }
+  - { from: v_timing, to: v_contact }
+  - { from: v_contact, to: v_booths }
+  - { from: v_career, to: v_booths }
+  - { from: v_booths, to: v_found }
+  - { from: v_found, to: to_common }
+
+  # 出展者: 目標を下回ったら理由を、次回も出展しうるなら早期申込割引の案内を聞く
+  - { from: e_company, to: e_booth }
+  - { from: e_booth, to: e_leads }
+  - { from: e_leads, to: e_goal }
+  - { from: e_goal, to: e_goal_gate }
+  - { from: e_goal_gate, to: e_reasons, when: 'e_goal == "under"' }
+  - { from: e_goal_gate, to: e_next, when: else }
+  - { from: e_reasons, to: e_next }
+  - { from: e_next, to: e_next_gate }
+  - { from: e_next_gate, to: e_early, when: 'e_next != "no" && ::early_bird' }
+  - { from: e_next_gate, to: to_common, when: else }
+  - { from: e_early, to: to_common }
+
+  # メディア: 掲載・放送の予定があれば、日付と欲しい素材を聞く
+  - { from: m_outlet, to: m_type }
+  - { from: m_type, to: m_press }
+  - { from: m_press, to: m_publish }
+  - { from: m_publish, to: m_pub_gate }
+  - { from: m_pub_gate, to: m_date, when: 'm_publish == "yes"' }
+  - { from: m_pub_gate, to: to_common, when: else }
+  - { from: m_date, to: m_materials }
+  - { from: m_materials, to: to_common }
+
+  # 全員: 勧める可能性が 6 以下なら改善点を聞き、0〜10 の値で 3 つに分ける
+  - { from: to_common, to: satisfaction }
+  - { from: satisfaction, to: recommend }
+  - { from: recommend, to: nps_gate }
+  - { from: nps_gate, to: improve, when: 'recommend <= 6' }
+  - { from: nps_gate, to: comment, when: else }
+  - { from: improve, to: comment }
+  - { from: comment, to: class_gate }
+  - { from: class_gate, to: r_promoter, when: 'recommend >= 9' }
+  - { from: class_gate, to: r_passive, when: 'recommend >= 7' }
+  - { from: class_gate, to: r_detractor, when: else }

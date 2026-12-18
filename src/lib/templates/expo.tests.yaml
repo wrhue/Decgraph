@@ -1,0 +1,48 @@
+# 展示会アンケートのテストケース(docs/templates.md の受け入れテストの例と同じ)
+schema: expo_survey
+tests:
+  - name: 1 参加者・導入検討・推奨者
+    answers: { role: visitor, v_purpose: select, v_job: manager, v_timing: m3, v_contact: true, v_booths: 12, v_found: yes, satisfaction: s5, recommend: 9, comment: null }
+    expect:
+      result: r_promoter
+      asked: [ role, v_purpose, v_job, v_timing, v_contact, v_booths, v_found, satisfaction, recommend, comment ]
+  - name: 2 参加者・学生・批判者
+    answers: { role: visitor, v_purpose: info, v_job: student, v_career: false, v_booths: 5, v_found: no, satisfaction: s2, recommend: 3, improve: 休憩できる場所を増やしてほしい, comment: null }
+    expect:
+      result: r_detractor
+      asked: [ role, v_purpose, v_job, v_career, v_booths, v_found, satisfaction, recommend, improve, comment ]
+  - name: 3 参加者・技術動向・中立者
+    answers: { role: visitor, v_purpose: trend, v_job: staff, v_booths: 20, v_found: partly, satisfaction: s3, recommend: 7, comment: null }
+    expect:
+      result: r_passive
+      asked: [ role, v_purpose, v_job, v_booths, v_found, satisfaction, recommend, comment ]
+      not_asked: [ v_timing, v_contact, v_career ]
+  - name: 4 出展者・目標を下回った・次回は検討中
+    answers: { role: exhibitor, e_company: クモ工業, e_booth: m, e_leads: 80, e_goal: under, e_reasons: [ location, promo ], e_next: maybe, e_early: true, satisfaction: s3, recommend: 6, improve: ブースの位置を選べるようにしてほしい, comment: null }
+    expect:
+      result: r_detractor
+      asked: [ role, e_company, e_booth, e_leads, e_goal, e_reasons, e_next, e_early, satisfaction, recommend, improve, comment ]
+  - name: 5 出展者・目標どおり・早期申込割引の受付なし
+    params: { early_bird: false }
+    answers: { role: exhibitor, e_company: クモ工業, e_booth: s, e_leads: 150, e_goal: met, e_next: yes, satisfaction: s4, recommend: 8, comment: null }
+    expect:
+      result: r_passive
+      asked: [ role, e_company, e_booth, e_leads, e_goal, e_next, satisfaction, recommend, comment ]
+      not_asked: [ e_reasons, e_early ]
+  - name: 6 出展者・目標を上回った・次回は出展しない
+    answers: { role: exhibitor, e_company: クモ工業, e_booth: l, e_leads: 900, e_goal: over, e_next: no, satisfaction: s4, recommend: 10, comment: 来年は別の展示会に出ます }
+    expect:
+      result: r_promoter
+      asked: [ role, e_company, e_booth, e_leads, e_goal, e_next, satisfaction, recommend, comment ]
+      not_asked: [ e_early ]
+  - name: 7 メディア・掲載予定あり
+    answers: { role: media, m_outlet: クモ新聞, m_type: paper, m_press: good, m_publish: yes, m_date: 2027-01-15, m_materials: [ photos, stats ], satisfaction: s5, recommend: 9, comment: null }
+    expect:
+      result: r_promoter
+      asked: [ role, m_outlet, m_type, m_press, m_publish, m_date, m_materials, satisfaction, recommend, comment ]
+  - name: 8 メディア・掲載予定なし
+    answers: { role: media, m_outlet: クモ Web, m_type: web, m_press: unused, m_publish: no, satisfaction: s3, recommend: 7, comment: null }
+    expect:
+      result: r_passive
+      asked: [ role, m_outlet, m_type, m_press, m_publish, satisfaction, recommend, comment ]
+      not_asked: [ m_date, m_materials ]

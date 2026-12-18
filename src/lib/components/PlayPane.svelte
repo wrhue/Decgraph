@@ -97,7 +97,7 @@
 	function gapText(g: FormGap): string {
 		const names = g.reads.map((id) => `「${byId.get(id)?.label ?? id}」`).join('・');
 		const by = names ? `${names}の答えによって、` : '前の答えによって、';
-		return g.end ? `${by}この先の質問が出ます` : `${by}ここに質問が入ることがあります`;
+		return g.end ? `${by}この先が決まります` : `${by}ここに質問が入ることがあります`;
 	}
 
 	// 新しく現れた設問(や判定)が見えるように、ゆるくスクロールする。枝の設問は途中に入ることもある

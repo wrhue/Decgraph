@@ -1,9 +1,11 @@
 import license from './license.yaml?raw';
 import survey from './survey.yaml?raw';
 import carInsurance from './car_insurance.yaml?raw';
+import expo from './expo.yaml?raw';
 import licenseTests from './license.tests.yaml?raw';
 import surveyTests from './survey.tests.yaml?raw';
 import carInsuranceTests from './car_insurance.tests.yaml?raw';
+import expoTests from './expo.tests.yaml?raw';
 
 export interface Template {
 	id: string;
@@ -29,6 +31,13 @@ export const TEMPLATES: Template[] = [
 		description: '項目は多く分岐は 2 か所だけ。最後に加算ノードで架空の保険料を計算して見積もりを出す',
 		yaml: carInsurance,
 		tests: carInsuranceTests
+	},
+	{
+		id: 'expo',
+		name: '展示会アンケート',
+		description: '参加者・出展者・メディアの立場で 3 つに分かれ、立場ごとの質問のあと合流して共通の質問へ。勧める可能性で 3 つに分類する',
+		yaml: expo,
+		tests: expoTests
 	},
 	{
 		id: 'survey',
