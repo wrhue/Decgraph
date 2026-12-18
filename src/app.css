@@ -49,6 +49,8 @@
 	--amber: #d97706;
 	--amber-soft: #fff7e8;
 	--teal: #0e7490;
+	/* 再生・テストでたどった経路の線(ホバーの青と見分けるためオレンジ) */
+	--path: #ea580c;
 	--teal-soft: #f0fafc;
 	--teal-line: #99d5e0;
 	--violet: #7c3aed;
@@ -147,6 +149,7 @@
 	--amber: #e08a12;
 	--amber-soft: #2b2112;
 	--teal: #1aa3bd;
+	--path: #fb8a3c;
 	--teal-soft: #11262b;
 	--teal-line: #1f5b66;
 	--violet: #9a6cf7;

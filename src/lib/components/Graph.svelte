@@ -291,8 +291,8 @@
 		font-family: var(--sans);
 	}
 	.graph :global(.dg-label.taken) {
-		border-color: var(--accent);
-		background: var(--accent);
+		border-color: var(--path);
+		background: var(--path);
 		color: #fff;
 	}
 	.graph :global(.svelte-flow__edge-path) {
@@ -301,7 +301,7 @@
 			stroke-width 0.12s;
 	}
 	.graph :global(.svelte-flow__edge.taken path.svelte-flow__edge-path) {
-		stroke: var(--accent);
+		stroke: var(--path);
 		stroke-width: 2.6;
 	}
 	.graph :global(.svelte-flow__edge.broken path.svelte-flow__edge-path) {

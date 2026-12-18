@@ -341,7 +341,7 @@
 		background: transparent;
 	}
 	.node.merge :global(.svelte-flow__handle-top.taken) {
-		background: var(--accent);
+		background: var(--path);
 	}
 	.node.merge.visited {
 		border-color: var(--accent);
@@ -426,7 +426,7 @@
 		pointer-events: auto;
 	}
 	.socket-name.taken {
-		background: var(--accent);
+		background: var(--path);
 		color: #fff;
 	}
 
@@ -447,7 +447,7 @@
 		background: var(--surface);
 	}
 	.node :global(.svelte-flow__handle.taken) {
-		background: var(--accent);
+		background: var(--path);
 	}
 
 	/* 再生中 */
