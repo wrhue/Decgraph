@@ -65,6 +65,18 @@
 	const nodeTypes = { dg: FlowNode };
 	const edgeTypes = { dg: FlowEdge };
 	/** マウスが乗っている線の id */
+	/** 質問・分岐の編集パネルを広げているか(たたむと見出しだけになり、スコープの一覧に場所を譲る) */
+	const EDIT_KEY = 'decgraph.edit-open';
+	let editOpen = $state(typeof localStorage === 'undefined' || localStorage.getItem(EDIT_KEY) !== '0');
+	function toggleEdit() {
+		editOpen = !editOpen;
+		try {
+			localStorage.setItem(EDIT_KEY, editOpen ? '1' : '0');
+		} catch {
+			// 保存できなくても表示は切り替える
+		}
+	}
+
 	let hovered = $state<string | null>(null);
 	const hoveredEdge = $derived(
 		hovered ? schema.edges.find((e) => `e${e.index}` === hovered) ?? null : null
@@ -223,10 +235,17 @@
 	{/key}
 
 	{#if selectedDef}
-		<div class="side">
+		<div class="side" class:edit-closed={!editOpen}>
 			{#if selectedDef.type === 'match'}
 				<div class="panel inspector">
-					<MatchInspector {schema} matchId={selectedDef.id} {onwhen} onclose={() => (selected = null)} />
+					<MatchInspector
+						{schema}
+						matchId={selectedDef.id}
+						{onwhen}
+						onclose={() => (selected = null)}
+						open={editOpen}
+						ontoggle={toggleEdit}
+					/>
 				</div>
 			{:else if selectedDef.type === 'question'}
 				<div class="panel inspector">
@@ -240,6 +259,8 @@
 							selected = newId;
 						}}
 						onclose={() => (selected = null)}
+						open={editOpen}
+						ontoggle={toggleEdit}
 					/>
 				</div>
 			{/if}
@@ -359,8 +380,9 @@
 		display: flex;
 		flex-direction: column;
 		gap: 8px;
+		/* 高さを決めておき、中のパネルの % 指定が効くようにする(余白はクリックを通す) */
+		bottom: calc(var(--in-bottom) + 12px);
 		width: min(400px, calc(100% - var(--in-left) - var(--in-right) - 24px));
-		max-height: calc(100% - var(--in-top) - var(--in-bottom) - 24px);
 		pointer-events: none;
 	}
 	.panel {
@@ -374,15 +396,22 @@
 		-webkit-backdrop-filter: var(--glass-blur);
 		backdrop-filter: var(--glass-blur);
 	}
-	/* 編集パネルを優先し、一覧は残りの高さに収める */
+	/* 両方広げているときは、編集パネルが縮み、一覧は高さの 4 割までを確保する */
 	.inspector {
-		flex: none;
-		max-height: 65%;
-	}
-	/* 一覧は縮んでも見出しが残るように */
-	.scope {
 		flex: 0 1 auto;
-		min-height: 42px;
+		min-height: 64px;
+	}
+	.scope {
+		flex: 0 0 auto;
+		max-height: 40%;
+	}
+	/* 編集パネルをたたんだら、一覧は残りの高さを全部使う */
+	.side.edit-closed .inspector {
+		flex: none;
+	}
+	.side.edit-closed .scope {
+		flex: 0 1 auto;
+		max-height: none;
 	}
 	.tip {
 		position: absolute;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Split from '@lucide/svelte/icons/split';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
 	import { ancestors, outEdges } from '#lib/core/schema.ts';
 	import type { Schema } from '#lib/core/types.ts';
@@ -9,12 +10,17 @@
 		schema,
 		matchId,
 		onwhen,
-		onclose
+		onclose,
+		open = true,
+		ontoggle
 	}: {
 		schema: Schema;
 		matchId: string;
 		onwhen: (edgeIndex: number, when: string) => void;
 		onclose: () => void;
+		/** 中身を出すか。false なら見出しだけ */
+		open?: boolean;
+		ontoggle?: () => void;
 	} = $props();
 
 	const cases = $derived(outEdges(schema, matchId));
@@ -39,13 +45,20 @@
 			<h3><code>{matchId}</code> の分岐</h3>
 			<p class="hint">上から順に調べ、最初に当てはまった道へ進みます</p>
 		</div>
-		<button class="btn icon ghost close" onclick={onclose} aria-label="閉じる"><X size={16} /></button>
+		{#if ontoggle}
+			<button class="btn icon ghost fold" class:open onclick={ontoggle} aria-expanded={open} aria-label={open ? 'たたむ' : '広げる'} title={open ? 'たたむ' : '広げる'}>
+				<ChevronDown size={16} />
+			</button>
+		{/if}
+		<button class="btn icon ghost" onclick={onclose} aria-label="閉じる"><X size={16} /></button>
 	</div>
+	{#if open}
 	{#each cases as edge, i (`${edge.index}:${edge.when}`)}
 		<CaseRow {edge} order={i + 1} {variables} {onwhen} />
 	{:else}
 		<p class="hint none">この分岐ノードから出る線がありません。</p>
 	{/each}
+	{/if}
 </div>
 
 <style>
@@ -75,8 +88,16 @@
 	.hint {
 		margin: 1px 0 0;
 	}
-	.close {
-		margin-left: auto;
+	.head > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.fold :global(svg) {
+		transform: rotate(-90deg);
+		transition: transform 0.15s;
+	}
+	.fold.open :global(svg) {
+		transform: none;
 	}
 	.none {
 		margin-top: 12px;

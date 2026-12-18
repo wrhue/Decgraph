@@ -4,6 +4,7 @@
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import X from '@lucide/svelte/icons/x';
 	import { collectRefs } from '#lib/core/expr.ts';
 	import { uidProblem } from '#lib/core/schema.ts';
@@ -17,7 +18,9 @@
 		onfield,
 		onoptions,
 		onrename,
-		onclose
+		onclose,
+		open = true,
+		ontoggle
 	}: {
 		schema: Schema;
 		node: NodeDef;
@@ -25,6 +28,9 @@
 		onoptions: (id: string, options: Option[] | null) => void;
 		onrename: (oldId: string, newId: string) => void;
 		onclose: () => void;
+		/** 中身を出すか。false なら見出しだけ */
+		open?: boolean;
+		ontoggle?: () => void;
 	} = $props();
 
 	const kind = $derived(nodeKind(node));
@@ -119,8 +125,14 @@
 			<h3>質問を編集</h3>
 			<p class="hint">変更はそのままスキーマYAMLに書き込まれます</p>
 		</div>
-		<button class="btn icon ghost close" onclick={onclose} aria-label="閉じる"><X size={16} /></button>
+		{#if ontoggle}
+			<button class="btn icon ghost fold" class:open onclick={ontoggle} aria-expanded={open} aria-label={open ? 'たたむ' : '広げる'} title={open ? 'たたむ' : '広げる'}>
+				<ChevronDown size={16} />
+			</button>
+		{/if}
+		<button class="btn icon ghost" onclick={onclose} aria-label="閉じる"><X size={16} /></button>
 	</div>
+	{#if open}
 
 	<label class="row">
 		<span>質問文</span>
@@ -251,6 +263,7 @@
 				: ''}
 		</p>
 	{/if}
+	{/if}
 </div>
 
 <style>
@@ -280,8 +293,16 @@
 	.hint {
 		margin: 1px 0 0;
 	}
-	.close {
-		margin-left: auto;
+	.head > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.fold :global(svg) {
+		transform: rotate(-90deg);
+		transition: transform 0.15s;
+	}
+	.fold.open :global(svg) {
+		transform: none;
 	}
 	.row {
 		display: flex;
