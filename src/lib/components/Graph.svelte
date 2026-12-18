@@ -11,6 +11,7 @@
 	import FlowNode, { type FlowNodeType } from './FlowNode.svelte';
 	import MatchInspector from './MatchInspector.svelte';
 	import QuestionInspector from './QuestionInspector.svelte';
+	import ScopePanel from './ScopePanel.svelte';
 	import { resolvedTheme } from '#lib/theme.svelte.ts';
 
 	let {
@@ -221,26 +222,33 @@
 		</SvelteFlow>
 	{/key}
 
-	{#if selectedDef?.type === 'match'}
-		<div class="inspector">
-			<MatchInspector {schema} matchId={selectedDef.id} {onwhen} onclose={() => (selected = null)} />
-		</div>
-	{:else if selectedDef?.type === 'question'}
-		<div class="inspector">
-			<QuestionInspector
-				{schema}
-				node={selectedDef}
-				{onfield}
-				{onoptions}
-				onrename={(oldId, newId) => {
-					onrename(oldId, newId);
-					selected = newId;
-				}}
-				onclose={() => (selected = null)}
-			/>
+	{#if selectedDef}
+		<div class="side">
+			{#if selectedDef.type === 'match'}
+				<div class="panel inspector">
+					<MatchInspector {schema} matchId={selectedDef.id} {onwhen} onclose={() => (selected = null)} />
+				</div>
+			{:else if selectedDef.type === 'question'}
+				<div class="panel inspector">
+					<QuestionInspector
+						{schema}
+						node={selectedDef}
+						{onfield}
+						{onoptions}
+						onrename={(oldId, newId) => {
+							onrename(oldId, newId);
+							selected = newId;
+						}}
+						onclose={() => (selected = null)}
+					/>
+				</div>
+			{/if}
+			<div class="panel scope">
+				<ScopePanel {schema} nodeId={selectedDef.id} />
+			</div>
 		</div>
 	{:else}
-		<p class="tip">質問や分岐のノードをクリックすると、ここで編集できます</p>
+		<p class="tip">ノードをクリックすると、その時点で使える値を確認できます(質問と分岐はここで編集も)</p>
 	{/if}
 </div>
 
@@ -342,20 +350,39 @@
 		border-radius: var(--radius);
 		box-shadow: var(--shadow-sm);
 	}
-	.inspector {
+	/* 右上に、編集パネルとスコープの一覧を縦に積む */
+	.side {
 		position: absolute;
 		top: calc(var(--in-top) + 12px);
 		right: calc(var(--in-right) + 12px);
 		z-index: 5;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
 		width: min(400px, calc(100% - var(--in-left) - var(--in-right) - 24px));
 		max-height: calc(100% - var(--in-top) - var(--in-bottom) - 24px);
+		pointer-events: none;
+	}
+	.panel {
+		min-height: 0;
 		overflow: auto;
+		pointer-events: auto;
 		border: 1px solid var(--glass-line);
 		border-radius: 12px;
 		background: var(--glass-strong);
 		box-shadow: var(--shadow);
 		-webkit-backdrop-filter: var(--glass-blur);
 		backdrop-filter: var(--glass-blur);
+	}
+	/* 編集パネルを優先し、一覧は残りの高さに収める */
+	.inspector {
+		flex: none;
+		max-height: 65%;
+	}
+	/* 一覧は縮んでも見出しが残るように */
+	.scope {
+		flex: 0 1 auto;
+		min-height: 42px;
 	}
 	.tip {
 		position: absolute;

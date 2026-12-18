@@ -643,3 +643,37 @@ export function refUsers(schema: Schema, target: NamedRef): RefUsers {
 		edges: edges.map((e) => e.index)
 	};
 }
+
+/** ノードの時点で式から読める値 */
+export interface ScopeAt {
+	/** 上流の設問。maybe は、通らずにここへ来る経路がある(未回答のことがある)もの */
+	questions: { node: NodeDef; maybe: boolean; props: string[] }[];
+	params: ParamDef[];
+	/** writers は、上流で値を書き換える加算ノード */
+	vars: { def: VarDef; writers: string[] }[];
+	/** 割り込みの条件では設問を読めない */
+	noQuestions: boolean;
+}
+
+/** id のノードを評価する時点でスコープに入る設問・パラメーター・変数(id 自身の回答は含まない) */
+export function scopeAt(schema: Schema, id: string): ScopeAt {
+	const node = schema.nodes.find((n) => n.id === id);
+	const noQuestions = node?.type === 'interrupt';
+	const upstream = noQuestions ? new Set<string>() : ancestors(schema, id);
+	const entries = schema.nodes.filter((n) => n.type === 'start' || n.type === 'interrupt').map((n) => n.id);
+	const questions = schema.nodes
+		.filter((n) => n.type === 'question' && upstream.has(n.id))
+		.map((n) => ({
+			node: n,
+			maybe: entries.some((e) => e !== n.id && reachable(schema, e, n.id).has(id)),
+			// 全部の選択肢にそろっている data だけが式で読める
+			props: n.options?.length
+				? Object.keys(n.options[0].data ?? {}).filter((k) => n.options!.every((o) => o.data?.[k] !== undefined))
+				: []
+		}));
+	const vars = schema.vars.map((def) => ({
+		def,
+		writers: schema.nodes.filter((n) => n.type === 'count' && n.var === def.name && (noQuestions || upstream.has(n.id))).map((n) => n.id)
+	}));
+	return { questions, params: schema.params, vars, noQuestions };
+}

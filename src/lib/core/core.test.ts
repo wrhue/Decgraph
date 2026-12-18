@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { calc, evaluate, ExprError, fillTemplate, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
 import { breakdown, buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk } from './play';
-import { hasErrors, parseSchema, refUsers } from './schema';
+import { hasErrors, parseSchema, refUsers, scopeAt } from './schema';
 import type { Value } from './types';
 import { appendTest, parseTests, runTest } from './testcase';
 import {
@@ -1095,5 +1095,71 @@ describe('AI用プロンプト', () => {
 		for (const a of cases) {
 			expect(walk(lite, {}, a, 99).outcome?.id, JSON.stringify(a)).toBe(walk(full, { days_limit: 30 }, a, 99).outcome?.id);
 		}
+	});
+});
+
+describe('scopeAt(ノードの時点で使える値)', () => {
+	const yaml = `
+id: g
+version: '1'
+params:
+  limit: { type: number, default: 3 }
+vars:
+  score: { default: 0 }
+  other: { default: 5 }
+nodes:
+  - { id: s, type: start }
+  - id: plan
+    type: question
+    answer: select
+    options:
+      - { value: a, label: A, data: { price: 1, tag: x } }
+      - { value: b, label: B, data: { price: 2 } }
+  - { id: m, type: match }
+  - { id: extra, type: question, answer: number }
+  - { id: add, type: count, var: score, by: 'extra' }
+  - { id: j, type: merge }
+  - { id: bump, type: count, var: other }
+  - { id: done, type: result, label: 'ok' }
+  - { id: irq, type: interrupt, when: '$other > 10' }
+edges:
+  - { from: s, to: plan }
+  - { from: plan, to: m }
+  - { from: m, to: extra, when: 'plan == "a"' }
+  - { from: m, to: j, when: else }
+  - { from: extra, to: add }
+  - { from: add, to: j }
+  - { from: j, to: bump }
+  - { from: bump, to: done }
+  - { from: irq, to: done }
+`;
+	const parsed = parseSchema(yaml);
+	const schema = parsed.schema!;
+	it('スキーマに問題がない', () => expect(parsed.problems).toEqual([]));
+	it('上流の設問だけが入り、通らない経路があれば maybe', () => {
+		const s = scopeAt(schema, 'j');
+		expect(s.questions.map((q) => [q.node.id, q.maybe])).toEqual([
+			['plan', false],
+			['extra', true]
+		]);
+		expect(s.params.map((p) => p.name)).toEqual(['limit']);
+	});
+	it('data は全部の選択肢にそろっているものだけ', () => {
+		expect(scopeAt(schema, 'm').questions[0].props).toEqual(['price']);
+	});
+	it('自分自身の回答は含まない', () => {
+		expect(scopeAt(schema, 'plan').questions).toEqual([]);
+	});
+	it('変数は上流の加算ノードを書き手として示す', () => {
+		const w = Object.fromEntries(scopeAt(schema, 'done').vars.map((v) => [v.def.name, v.writers]));
+		expect(w).toEqual({ score: ['add'], other: ['bump'] });
+		// 割り込みからも来られるので、done では plan も未回答のことがある
+		expect(scopeAt(schema, 'done').questions.every((q) => q.maybe)).toBe(true);
+	});
+	it('割り込みでは設問を読めず、変数は全部の加算が書き手になりうる', () => {
+		const s = scopeAt(schema, 'irq');
+		expect(s.noQuestions).toBe(true);
+		expect(s.questions).toEqual([]);
+		expect(s.vars.find((v) => v.def.name === 'other')!.writers).toEqual(['bump']);
 	});
 });
