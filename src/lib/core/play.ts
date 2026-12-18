@@ -1,5 +1,6 @@
 import { stringify } from 'yaml';
 import { calc, collectRefs, evaluate, fillTemplate, type Expr, type Scope } from './expr';
+import { mergePoint } from './schema';
 import type { EdgeDef, NodeDef, ParamDef, Scalar, Schema, Value } from './types';
 
 /** 回答のしかた。form は一画面に並べる、step は1問ずつ「次へ」で進む */
@@ -26,6 +27,23 @@ export interface WalkResult {
 	steps: { node: string; var: string; delta: number; /** 式が数値にならず、何もしなかった */ skipped?: boolean }[];
 	/** 一画面(walkForm)のときだけ使う。通った設問のうち、まだ答えが決まっていない(必須で空・入力チェックに通らない)もの */
 	pending: string[];
+	/**
+	 * 一画面のときだけ使う。決まらない分岐があった場所。answered[index] の手前に、枝の設問が後から入る。
+	 * end なら、そこで止まった(合流点が無いなどで、その先を出せなかった)
+	 */
+	gaps: FormGap[];
+	/** 一画面のときだけ使う。決まらない設問を読む加算や、飛ばした枝の加算のせいで、値のわからない変数 */
+	unknownVars: string[];
+}
+
+export interface FormGap {
+	/** answered のこの位置の手前 */
+	index: number;
+	/** 決まらなかった分岐(または加算・割り込み)のノードid */
+	node: string;
+	/** 分岐が読む、まだ決まっていない設問 */
+	reads: string[];
+	end: boolean;
 }
 
 /** 式から `設問id.データ名` で読む、選択肢の data の表 */
@@ -54,10 +72,12 @@ export function walk(
 }
 
 /**
- * 一画面で答えるときの進み方。設問は答えが無くても通り抜け、
- * 「まだ決まっていない設問」(必須なのに空・入力チェックに通らない)を読む分岐や加算に来たところで止まる。
- * 分岐が決まらない限り、その先の設問は出さない。決まっていない設問が残るうちは判定も出さない。
- * 止まったときの current は、決まっていない設問のうち最初のもの。
+ * 一画面で答えるときの進み方。設問は答えが無くても通り抜ける。
+ * 「まだ決まっていない設問」(必須なのに空・入力チェックに通らない)を読む分岐に来たら、
+ * どの枝でも必ず通る合流点へ飛んで先へ進む。枝の中の設問は出さず、枝の中の設問と、枝の中の加算が書く変数は
+ * 「わからない」ものとして扱う(それを読む分岐も決まらない)。
+ * 合流点が無いとき、割り込みが起きるかわからないときは、そこで止まる。
+ * 決まっていない設問が残るうちは判定を出さない。そのときの current は、決まっていない設問のうち最初のもの。
  */
 export function walkForm(
 	schema: Schema,
@@ -90,16 +110,58 @@ function run(
 		vars: Object.fromEntries(schema.vars.map((v) => [v.name, v.default])),
 		interruptedBy: null,
 		steps: [],
-		pending: []
+		pending: [],
+		gaps: [],
+		unknownVars: []
 	};
 	const interrupts = schema.nodes.filter((n) => n.type === 'interrupt' && n.expr);
-	/** 式が、まだ決まっていない設問を読むか */
+	/** 飛ばした枝の中の設問と、値がわからなくなった変数(一画面のときだけ使う) */
+	const unknownQ = new Set<string>();
+	const unknownVar = new Set<string>();
+	const unknownQuestion = (id: string) => res.pending.includes(id) || unknownQ.has(id);
+	/** 式が、まだ決まっていない設問か、値のわからない変数を読むか */
 	const undecided = (e: Expr | undefined) =>
-		!!e && res.pending.length > 0 && collectRefs(e).some((r) => r.kind === 'bare' && res.pending.includes(r.name));
+		form &&
+		!!e &&
+		collectRefs(e).some((r) => (r.kind === 'bare' && unknownQuestion(r.name)) || (r.kind === 'var' && unknownVar.has(r.name)));
+	/** 式が読む、まだ決まっていない設問 */
+	const readsOf = (exprs: (Expr | undefined)[]) => [
+		...new Set(
+			exprs.flatMap((e) => (e ? collectRefs(e) : [])).flatMap((r) => (r.kind === 'bare' && unknownQuestion(r.name) ? [r.name] : []))
+		)
+	];
 	/** 一画面で、これ以上先へ進めないところ。最初の決まっていない設問を current にする */
-	const stop = () => {
+	const stop = (at?: string, exprs: (Expr | undefined)[] = []) => {
+		if (at) res.gaps.push({ index: res.answered.length, node: at, reads: readsOf(exprs), end: true });
 		res.current = byId.get(res.pending[0]) ?? null;
+		res.unknownVars = schema.vars.map((v) => v.name).filter((v) => unknownVar.has(v));
 		return res;
+	};
+	/** 変数が変わった後の割り込み。YAML の順に調べ、起きるかわからないものに当たったら 'unknown' */
+	const interruptHit = (): NodeDef | 'unknown' | undefined => {
+		for (const n of interrupts) {
+			if (undecided(n.expr)) return 'unknown';
+			if (evaluate(n.expr!, scope({}))) return n;
+		}
+	};
+
+	/**
+	 * 決まらない分岐の枝を飛ばして、合流点のノードを返す。飛ばせないなら null。
+	 * 枝の中で割り込みが起きるかもしれない(割り込みの読む変数を枝の中で書く)ときも飛ばせない
+	 */
+	const skipBranch = (id: string): NodeDef | null => {
+		const m = mergePoint(schema, id);
+		const at = m && byId.get(m.at);
+		if (!m || !at) return null;
+		const arm = [...m.between].map((n) => byId.get(n)!).filter(Boolean);
+		const written = new Set(arm.flatMap((n) => (n.type === 'count' && n.var ? [n.var] : [])));
+		const mayInterrupt =
+			!res.interruptedBy &&
+			interrupts.some((n) => collectRefs(n.expr!).some((r) => r.kind === 'var' && written.has(r.name)));
+		if (mayInterrupt) return null;
+		for (const n of arm) if (n.type === 'question') unknownQ.add(n.id);
+		for (const v of written) unknownVar.add(v);
+		return at;
 	};
 
 	let node = schema.nodes.find((n) => n.type === 'start');
@@ -121,17 +183,24 @@ function run(
 			if (form && checkAnswer(node, normalizeAnswer(answers[node.id])) !== null) res.pending.push(node.id);
 		}
 		if (node.type === 'count' && node.var) {
-			if (form && undecided(node.byExpr)) return stop();
-			const old = res.vars[node.var] ?? 0;
-			const v = node.byExpr ? calc(node.byExpr, scope(res.values)) : (node.by ?? 1);
-			// 数値にならなかった(未回答の値を含むなど)ときは、変数をそのままにする
-			const ok = typeof v === 'number' && Number.isFinite(v);
-			const next = !ok ? old : node.assign ? v : old + v;
-			res.vars[node.var] = next;
-			res.steps.push({ node: node.id, var: node.var, delta: next - old, ...(!ok && { skipped: true }) });
+			if (undecided(node.byExpr) || (unknownVar.has(node.var) && !node.assign)) {
+				// 一画面: 足す量か、足される元の値が決まらない。変数の値がわからなくなるだけで、先へは進める
+				unknownVar.add(node.var);
+			} else {
+				// 決まった値で置き換える(set)なら、わからなかった変数もまた決まる
+				unknownVar.delete(node.var);
+				const old = res.vars[node.var] ?? 0;
+				const v = node.byExpr ? calc(node.byExpr, scope(res.values)) : (node.by ?? 1);
+				// 数値にならなかった(未回答の値を含むなど)ときは、変数をそのままにする
+				const ok = typeof v === 'number' && Number.isFinite(v);
+				const next = !ok ? old : node.assign ? v : old + v;
+				res.vars[node.var] = next;
+				res.steps.push({ node: node.id, var: node.var, delta: next - old, ...(!ok && { skipped: true }) });
+			}
 			// 変数が変わったら割り込みを YAML の順に調べ、最初に条件を満たしたものへ即座に跳ぶ(1回だけ)
 			if (!res.interruptedBy) {
-				const hit = interrupts.find((n) => evaluate(n.expr!, scope({})));
+				const hit = interruptHit();
+				if (hit === 'unknown') return stop(node.id, [node.byExpr]);
 				if (hit) {
 					res.interruptedBy = hit.id;
 					node = hit;
@@ -144,12 +213,23 @@ function run(
 		if (node.type !== 'match') edge = outs[0];
 		else {
 			// 枝は上から順に調べる。決まっていない設問を読む枝まで来たら、どちらへ進むか決められない
+			let blocked = false;
 			for (const e of outs) {
-				if (form && undecided(e.expr)) return stop();
+				if (undecided(e.expr)) {
+					blocked = true;
+					break;
+				}
 				if (e.isElse || (e.expr && evaluate(e.expr, scope(res.values)))) {
 					edge = e;
 					break;
 				}
+			}
+			if (blocked) {
+				const next = skipBranch(node.id);
+				if (!next) return stop(node.id, outs.map((e) => e.expr));
+				res.gaps.push({ index: res.answered.length, node: node.id, reads: readsOf(outs.map((e) => e.expr)), end: false });
+				node = next;
+				continue;
 			}
 		}
 		if (!edge) break;
@@ -260,7 +340,10 @@ export function buildAnswerYaml(
 			schema: schema.id,
 			version: schema.version,
 			params: Object.fromEntries(schema.params.map((p) => [p.name, params[p.name] ?? null])),
-			...(schema.vars.length ? { vars: result.vars } : {}),
+			// 一画面で値がまだわからない変数は null にする
+			...(schema.vars.length
+				? { vars: Object.fromEntries(Object.entries(result.vars).map(([k, v]) => [k, result.unknownVars.includes(k) ? null : v])) }
+				: {}),
 			...(result.outcome ? { result: result.outcome.id } : {}),
 			...(result.interruptedBy ? { interrupted_by: result.interruptedBy } : {}),
 			answered_at: answeredAt.toISOString()

@@ -17,10 +17,12 @@
 		isEmpty,
 		outcomeText,
 		type AnswerMode,
+		type FormGap,
 		type WalkResult
 	} from '#lib/core/play.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import FileCode from '@lucide/svelte/icons/file-code';
+	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import ListPlus from '@lucide/svelte/icons/list-plus';
 	import Zap from '@lucide/svelte/icons/zap';
 	import AnswerYaml from './AnswerYaml.svelte';
@@ -88,20 +90,35 @@
 	/** 答えの入っている設問の数 */
 	const filled = $derived(result ? result.answered.filter((id) => !isEmpty(result.values[id])).length : 0);
 
-	// 新しく現れた設問(や判定)が見えるように、ゆるくスクロールする
+	/** 決まらない分岐の場所。answered のその位置の手前に、後から枝の設問が入る */
+	function gapAt(i: number) {
+		return result?.gaps.find((g) => g.index === i) ?? null;
+	}
+	function gapText(g: FormGap): string {
+		const names = g.reads.map((id) => `「${byId.get(id)?.label ?? id}」`).join('・');
+		const by = names ? `${names}の答えによって、` : '前の答えによって、';
+		return g.end ? `${by}この先の質問が出ます` : `${by}ここに質問が入ることがあります`;
+	}
+
+	// 新しく現れた設問(や判定)が見えるように、ゆるくスクロールする。枝の設問は途中に入ることもある
 	let scroller = $state<HTMLElement>();
-	let lastCount = 0;
+	let lastIds: string[] | null = null;
+	let lastDone = false;
 	$effect(() => {
-		const count = formIds.length + (result && !result.current ? 1 : 0);
-		const grew = count > lastCount;
-		const from = lastCount;
-		lastCount = count;
-		if (!grew || mode !== 'form' || !scroller || from === 0) return;
+		const ids = formIds;
+		const done = !!result && !result.current;
+		const prev = lastIds;
+		const added = prev ? ids.find((id) => !prev.includes(id)) : undefined;
+		const newlyDone = done && !lastDone;
+		lastIds = [...ids];
+		lastDone = done;
+		if (!prev?.length || mode !== 'form' || !scroller) return;
 		// 新しく現れた最初の設問か、判定
-		const target =
-			from < formIds.length
-				? scroller.querySelector(`[data-question="${formIds[from]}"]`)
-				: scroller.querySelector('.outcome, .done');
+		const target = added
+			? scroller.querySelector(`[data-question="${added}"]`)
+			: newlyDone
+				? scroller.querySelector('.outcome, .done')
+				: null;
 		requestAnimationFrame(() => target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
 	});
 
@@ -283,6 +300,10 @@
 				<div class="form">
 					{#each formIds as id, i (id)}
 						{@const node = byId.get(id)}
+						{@const gap = gapAt(i)}
+						{#if gap}
+							<p class="gap" in:fly={{ y: 8, duration: 180 }}><GitBranch size={14} />{gapText(gap)}</p>
+						{/if}
 						{#if node}
 							<div in:fly={{ y: 8, duration: 180 }}>
 								<AnswerField
@@ -296,6 +317,9 @@
 							</div>
 						{/if}
 					{/each}
+					{#if gapAt(formIds.length)}
+						<p class="gap" in:fly={{ y: 8, duration: 180 }}><GitBranch size={14} />{gapText(gapAt(formIds.length)!)}</p>
+					{/if}
 				</div>
 				{#if !result.current}
 					<div class="form-finish" in:fly={{ y: 8, duration: 200 }}>{@render finish(result)}</div>
@@ -435,6 +459,22 @@
 	}
 	.form-finish {
 		margin-top: 18px;
+	}
+	/* 決まらない分岐の場所。答えると、ここに枝の質問が入る */
+	.gap {
+		display: flex;
+		align-items: flex-start;
+		gap: 8px;
+		margin: 0;
+		padding: 10px 14px;
+		border: 1px dashed var(--line-strong);
+		border-radius: 12px;
+		color: var(--muted);
+		font-size: 13px;
+	}
+	.gap :global(svg) {
+		flex: none;
+		margin-top: 2px;
 	}
 	.dock[hidden] {
 		display: none;

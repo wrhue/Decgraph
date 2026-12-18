@@ -79,6 +79,28 @@ function reachable(schema: Schema, from: string, skip?: string): Set<string> {
 	return seen;
 }
 
+/**
+ * 分岐 id から先で、どの枝を選んでも必ず通る最初のノード(合流点)と、
+ * そこまでの枝の中にあるノード。枝が別々の終わりへ向かい合流しないなら null。
+ */
+export function mergePoint(schema: Schema, id: string): { at: string; between: Set<string> } | null {
+	const hasOut = new Set(schema.edges.map((e) => e.from));
+	const after = reachable(schema, id);
+	after.delete(id);
+	// c を通らずに行き止まり(判定など)へ着けないなら、c はどの枝でも必ず通る
+	const musts = [...after].filter((c) => {
+		const without = reachable(schema, id, c);
+		return ![...without].some((n) => n !== id && !hasOut.has(n));
+	});
+	if (!musts.length) return null;
+	// 必ず通るノードは一列に並ぶ。いちばん手前のものは、残りすべてへ行ける
+	const reach = new Map(musts.map((c) => [c, reachable(schema, c)]));
+	const at = musts.reduce((a, b) => (reach.get(a)!.size >= reach.get(b)!.size ? a : b));
+	const between = reachable(schema, id, at);
+	between.delete(id);
+	return { at, between };
+}
+
 /** 閉路に含まれる(=トポロジカル順に並べられない)ノードid */
 function nodesInCycle(schema: Schema): string[] {
 	const indeg = new Map(schema.nodes.map((n) => [n.id, 0]));

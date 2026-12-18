@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { calc, evaluate, ExprError, fillTemplate, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
 import { breakdown, buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk, walkForm } from './play';
-import { hasErrors, parseSchema, refUsers, scopeAt } from './schema';
+import { hasErrors, mergePoint, parseSchema, refUsers, scopeAt } from './schema';
 import type { Value } from './types';
 import { appendTest, parseTests, runTest } from './testcase';
 import {
@@ -1191,6 +1191,8 @@ edges:
 		expect(r.current?.id).toBe('kind');
 		expect(r.answered).toEqual(['kind']);
 		expect(r.pending).toEqual(['kind']);
+		// 枝が別々の判定へ向かい合流しないので、そこで止まる
+		expect(r.gaps).toEqual([{ index: 1, node: 'm', reads: ['kind'], end: true }]);
 	});
 	it('分岐が読まない必須の設問が空でも、先の設問は出る。判定は全部決まるまで出さない', () => {
 		const r = run({ kind: 'a' });
@@ -1217,7 +1219,7 @@ edges:
 		const answers = { kind: 'a', age: 20, memo: 'x' };
 		expect(run(answers)).toEqual(walk(schema, {}, answers, 3));
 	});
-	it('加算の式が決まっていない設問を読むときも止まる', () => {
+	it('加算の式が決まっていない設問を読むときは、変数がわからないまま先へ進む', () => {
 		const s2 = parseSchema(`
 id: c
 version: '1'
@@ -1228,6 +1230,8 @@ nodes:
   - { id: name, type: question, answer: text }
   - { id: n, type: question, answer: number }
   - { id: add, type: count, var: total, by: 'n * 2' }
+  - { id: g, type: match }
+  - { id: big, type: question, answer: text }
   - { id: next, type: question, answer: text }
   - { id: r, type: result, label: '{{ $total }}' }
 edges:
@@ -1235,24 +1239,122 @@ edges:
   - { from: name, to: n }
   - { from: n, to: add }
   - { from: add, to: next }
-  - { from: next, to: r }
+  - { from: next, to: g }
+  - { from: g, to: big, when: '$total > 10' }
+  - { from: g, to: r, when: else }
+  - { from: big, to: r }
 `).schema!;
-		// 名前が空でも、数を読む加算の手前まで出る
+		// 数が空でも、その先の設問は出る。変数を読む分岐は決まらないが、合流点が判定なのでそこで止まる
 		const r = walkForm(s2, {}, {});
-		expect(r.answered).toEqual(['name', 'n']);
+		expect(r.answered).toEqual(['name', 'n', 'next']);
 		expect(r.current?.id).toBe('name');
-		// 数が決まれば先の設問も出る。名前が空のうちは判定を出さない
-		const r2 = walkForm(s2, {}, { n: 3 });
-		expect(r2.answered).toEqual(['name', 'n', 'next']);
-		expect(r2.vars.total).toBe(6);
+		expect(r.gaps).toEqual([{ index: 3, node: 'g', reads: [], end: false }]);
+		expect(r.outcome).toBeNull();
+		// 値のわからない変数は、回答YAMLでは null
+		expect(r.unknownVars).toEqual(['total']);
+		expect(buildAnswerYaml(s2, {}, r, new Date(0))).toContain('total: null');
+		// 数が決まれば変数も決まり、分岐の先が出る。名前が空のうちは判定を出さない
+		const r2 = walkForm(s2, {}, { n: 6 });
+		expect(r2.answered).toEqual(['name', 'n', 'next', 'big']);
+		expect(r2.vars.total).toBe(12);
+		expect(r2.gaps).toEqual([]);
 		expect(r2.outcome).toBeNull();
 		expect(walkForm(s2, {}, { name: 'a', n: 3, next: 'b' }).outcome?.id).toBe('r');
+	});
+	describe('決まらない分岐の合流点から先', () => {
+		const s3 = parseSchema(`
+id: j
+version: '1'
+nodes:
+  - { id: s, type: start }
+  - { id: has, type: question, answer: boolean }
+  - { id: m, type: match }
+  - { id: grade, type: question, answer: number }
+  - { id: limit, type: question, answer: number }
+  - { id: m2, type: match }
+  - { id: extra, type: question, answer: text }
+  - { id: last, type: question, answer: text }
+  - { id: r, type: result, label: ok }
+edges:
+  - { from: s, to: has }
+  - { from: has, to: m }
+  - { from: m, to: grade, when: 'has' }
+  - { from: m, to: limit, when: else }
+  - { from: grade, to: limit }
+  - { from: limit, to: m2 }
+  - { from: m2, to: extra, when: 'has && grade > 5' }
+  - { from: m2, to: last, when: else }
+  - { from: extra, to: last }
+  - { from: last, to: r }
+`).schema!;
+		it('どの枝でも通る質問は、分岐が決まる前から出る。枝の中の質問は出さない', () => {
+			const r = walkForm(s3, {}, {});
+			expect(r.answered).toEqual(['has', 'limit', 'last']);
+			expect(r.current?.id).toBe('has');
+			// 枝の質問(grade)を読む2つ目の分岐も決まらず、その枝も飛ばす
+			expect(r.gaps).toEqual([
+				{ index: 1, node: 'm', reads: ['has'], end: false },
+				{ index: 2, node: 'm2', reads: ['has', 'grade'], end: false }
+			]);
+			expect(r.outcome).toBeNull();
+		});
+		it('分岐が決まると、枝の質問が元の位置に入る', () => {
+			const r = walkForm(s3, {}, { has: true, limit: 1, last: 'x' });
+			expect(r.answered).toEqual(['has', 'grade', 'limit', 'last']);
+			expect(r.current?.id).toBe('grade');
+			expect(r.gaps).toEqual([{ index: 3, node: 'm2', reads: ['grade'], end: false }]);
+			const done = walkForm(s3, {}, { has: true, grade: 7, limit: 1, extra: 'e', last: 'x' });
+			expect(done.answered).toEqual(['has', 'grade', 'limit', 'extra', 'last']);
+			expect(done.gaps).toEqual([]);
+			expect(done.outcome?.id).toBe('r');
+		});
+		it('合流点を求める', () => {
+			expect(mergePoint(s3, 'm')).toEqual({ at: 'limit', between: new Set(['grade']) });
+			expect(mergePoint(s3, 'm2')).toEqual({ at: 'last', between: new Set(['extra']) });
+			// 2つの判定へ別れる分岐は合流しない
+			expect(mergePoint(schema, 'm')).toBeNull();
+		});
+		it('枝の中で割り込みが起きるかもしれないなら、飛ばさずに止まる', () => {
+			const s4 = parseSchema(`
+id: k
+version: '1'
+vars:
+  score: { default: 0 }
+nodes:
+  - { id: s, type: start }
+  - { id: has, type: question, answer: boolean }
+  - { id: m, type: match }
+  - { id: add, type: count, var: score, by: 5 }
+  - { id: after, type: question, answer: text }
+  - { id: r, type: result, label: ok }
+  - { id: stopper, type: interrupt, when: '$score >= 5' }
+  - { id: r2, type: result, label: stopped }
+edges:
+  - { from: s, to: has }
+  - { from: has, to: m }
+  - { from: m, to: add, when: 'has' }
+  - { from: m, to: after, when: else }
+  - { from: add, to: after }
+  - { from: after, to: r }
+  - { from: stopper, to: r2 }
+`).schema!;
+			const r = walkForm(s4, {}, {});
+			expect(r.answered).toEqual(['has']);
+			expect(r.gaps).toEqual([{ index: 1, node: 'm', reads: ['has'], end: true }]);
+		});
 	});
 	it('自動車保険: 契約者の情報が空でも、分岐を読むまでの質問は全部出る', () => {
 		const car = parseSchema(readFileSync(new URL('../templates/car_insurance.yaml', import.meta.url), 'utf8')).schema!;
 		const r = walkForm(car, initialParams(car, new URLSearchParams()), {});
-		expect(r.answered.length).toBeGreaterThan(1);
 		expect(r.answered[0]).toBe('holder_name');
 		expect(r.current?.id).toBe('holder_name');
+		// 前の保険の有無・車両保険の種類が決まらなくても、合流した先の質問(対物賠償・支払い方法など)まで出る
+		expect(r.answered).toContain('property_limit');
+		expect(r.answered).toContain('payment');
+		expect(r.answered).not.toContain('grade');
+		expect(r.answered).not.toContain('deductible');
+		expect(r.gaps.map((g) => g.node)).toEqual(['prev_gate', 'vehicle_gate']);
+		expect(r.unknownVars).toEqual(['premium']);
+		expect(r.outcome).toBeNull();
 	});
 });
