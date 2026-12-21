@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { calc, collectRefs, evaluate, fillTemplate, isDate, type Expr, type Scope } from './expr';
+import { calc, collectRefs, evaluate, fillTemplate, isDate, roundTo, type Expr, type Scope } from './expr';
 import { mergePoint } from './schema';
 import type { EdgeDef, NodeDef, ParamDef, Scalar, Schema, Value } from './types';
 
@@ -173,7 +173,7 @@ function run(
 		res.unknownVars = schema.vars.map((v) => v.name).filter((v) => unknownVar.has(v));
 		return res;
 	};
-	/** 変数が変わった後の割り込み。YAML の順に調べ、起きるかわからないものに当たったら 'unknown' */
+	/** 開始直後と、変数が変わった後の割り込み。YAML の順に調べ、起きるかわからないものに当たったら 'unknown' */
 	const interruptHit = (): NodeDef | 'unknown' | undefined => {
 		for (const n of interrupts) {
 			if (undecided(n.expr)) return 'unknown';
@@ -183,8 +183,7 @@ function run(
 
 	/**
 	 * 決まらない分岐の枝を飛ばして、合流点のノードを返す。飛ばせないなら null。
-	 * 枝の中で割り込みが起きるかもしれないときも飛ばせない。割り込みは加算のたびに調べるので、
-	 * 枝の中の加算が割り込みの読む変数を書くときと、今の値でもう条件を満たしているときに起きうる
+	 * 枝の中で割り込みが起きるかもしれない(割り込みの読む変数を枝の中で書く)ときも飛ばせない
 	 */
 	const skipBranch = (id: string): NodeDef | null => {
 		const m = mergePoint(schema, id);
@@ -194,10 +193,7 @@ function run(
 		const written = new Set(arm.flatMap((n) => (n.type === 'count' && n.var ? [n.var] : [])));
 		const mayInterrupt =
 			!res.interruptedBy &&
-			written.size > 0 &&
-			interrupts.some(
-				(n) => evaluate(n.expr!, scope({})) || collectRefs(n.expr!).some((r) => r.kind === 'var' && written.has(r.name))
-			);
+			interrupts.some((n) => collectRefs(n.expr!).some((r) => r.kind === 'var' && written.has(r.name)));
 		if (mayInterrupt) return null;
 		for (const n of arm) if (n.type === 'question') unknownQ.add(n.id);
 		for (const v of written) unknownVar.add(v);
@@ -208,6 +204,15 @@ function run(
 	// 検証済みのスキーマに閉路は無いが、念のため上限を置く(割り込みで1回跳ぶぶん余裕を持たせる)
 	for (let guard = 0; node && guard <= schema.nodes.length * 2; guard++) {
 		res.visited.push(node.id);
+		if (node.type === 'start') {
+			// パラメーターや変数のはじめの値だけで条件を満たす割り込みは、最初の設問より前に起きる
+			const hit = interruptHit();
+			if (hit && hit !== 'unknown') {
+				res.interruptedBy = hit.id;
+				node = hit;
+				continue;
+			}
+		}
 		if (node.type === 'result') {
 			if (form && res.pending.length) return stop();
 			res.outcome = node;
@@ -320,14 +325,37 @@ export function breakdown(schema: Schema, result: WalkResult): Breakdown[] {
 			var: v.name,
 			label: v.label ?? v.name,
 			rows: result.steps
-				.filter((s) => s.var === v.name && Math.round(s.delta) !== 0)
+				.filter((s) => s.var === v.name && roundTo(s.delta) !== 0)
 				.map((s) => ({ node: s.node, label: byId.get(s.node)?.label ?? s.node, delta: s.delta })),
 			total: result.vars[v.name] ?? v.default
 		}))
 		.filter((b) => b.rows.length > 0)
 		.map((b) => {
 			const first = schema.vars.find((v) => v.name === b.var)!.default;
-			return Math.round(first) === 0 ? b : { ...b, rows: [{ node: '', label: 'はじめの値', delta: first }, ...b.rows] };
+			return roundTo(first) === 0 ? b : { ...b, rows: [{ node: '', label: 'はじめの値', delta: first }, ...b.rows] };
+		});
+}
+
+export interface Uncounted {
+	node: string;
+	label: string;
+	/** 式が読む設問のうち、聞かれたのに未回答のもの(質問文)。空なら、ほかの理由(今回は聞かれていない・0 での割り算など) */
+	unanswered: string[];
+}
+
+/** 式が数値にならず、何もしなかった加算。金額などに含まれていないことを知らせるのに使う */
+export function uncounted(schema: Schema, result: WalkResult): Uncounted[] {
+	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
+	return result.steps
+		.filter((s) => s.skipped)
+		.map((s) => {
+			const node = byId.get(s.node);
+			const reads = new Set((node?.byExpr ? collectRefs(node.byExpr) : []).flatMap((r) => (r.kind === 'bare' ? [r.name] : [])));
+			return {
+				node: s.node,
+				label: node?.label ?? s.node,
+				unanswered: [...reads].filter((id) => id in result.values && isEmpty(result.values[id])).map((id) => byId.get(id)?.label ?? id)
+			};
 		});
 }
 

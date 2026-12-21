@@ -1,13 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { calc, evaluate, ExprError, fillTemplate, isDate, parseExpr, rewriteRefs, type Scope } from './expr';
+import { calc, evaluate, ExprError, fillTemplate, isDate, roundTo, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
-import { breakdown, buildAnswerYaml, checkAnswer, currentParams, initialParams, outcomeText, walk, walkForm, walkStep } from './play';
+import { breakdown, buildAnswerYaml, checkAnswer, currentParams, initialParams, outcomeText, walk, uncounted, walkForm, walkStep } from './play';
 import { hasErrors, mergePoint, parseSchema, refUsers, scopeAt } from './schema';
 import type { Value } from './types';
+import { TEMPLATES } from '../templates/index';
 import { appendTest, parseTests, runTest } from './testcase';
 import {
+	renameInTests,
 	addParam,
 	removeParam,
 	renameGraph,
@@ -57,7 +59,8 @@ describe('条件式', () => {
 		expect(ev('age > 3')).toBe(false);
 		expect(ev('age != 3')).toBe(false);
 		expect(ev('age == 3')).toBe(false);
-		expect(ev('!(age == 3)')).toBe(true);
+		// 否定しても、決まらないものは決まらない
+		expect(ev('!(age == 3)')).toBe(false);
 		expect(ev('hobbies contains "music"')).toBe(false);
 	});
 
@@ -1668,38 +1671,99 @@ ${o.tail ?? ''}
 		expect(currentParams(s, { a: 'old', old: 1, n: null })).toEqual({ a: 3, b: 'x', n: null });
 		expect(currentParams(s, { a: 9, b: 'y', n: 2 })).toEqual({ a: 9, b: 'y', n: 2 });
 	});
-	it('一画面: もう条件を満たしている割り込みが枝の中の加算で起きるなら、その先を出さない', () => {
-		const s = parseSchema(`
+	it('constructor は id に使えない', () => {
+		expect(errors(base('', '').replace(/id: \w+, type: start/, 'id: constructor, type: start')).join()).toContain('予約語');
+	});
+});
+
+describe('未回答・割り込み・名前変更の扱い(2026-12-22)', () => {
+	const at = (src: string, a: Record<string, Value> = {}) => calc(parseExpr(src), scope(a));
+
+	it('未回答のせいで決まらない式は「なし」。否定や「? :」でも、どちらかに決めつけない', () => {
+		for (const e of ['age > 20', '!(age > 20)', '!member', 'age > 20 ? 1 : 2', 'member ? 1 : 2']) expect(at(e), e).toBeNull();
+		expect(at('!(age > 20)', { age: 20 })).toBe(true);
+		expect(at('age > 20 ? 1 : 2', { age: 20 })).toBe(2);
+		expect(at('!member', { member: false })).toBe(true);
+	});
+	it('&& と || は、片方だけで決まるなら決まる', () => {
+		expect(at('member && age > 20', { age: 1 })).toBe(false);
+		expect(at('age > 20 && member', { age: 1 })).toBe(false);
+		expect(at('member || age > 20', { age: 30 })).toBe(true);
+		expect(at('member && age > 20', { age: 30 })).toBeNull();
+		expect(at('member || age > 20', { age: 1 })).toBeNull();
+		expect(at('!(member && age > 20)', { age: 1 })).toBe(true);
+	});
+	it('何も選んでいない複数選択は「含まない」(count() が 0 になるのと同じ)', () => {
+		expect(at('hobbies contains "music"')).toBe(false);
+		expect(at('!(hobbies contains "music")')).toBe(true);
+		expect(at('hobbies contains "music" ? 1 : 0')).toBe(0);
+	});
+	it('四捨五入は、負の数でも 0 から遠いほうへ', () => {
+		expect([2.5, -2.5, -2.4, -0.4, 0].map((n) => roundTo(n))).toEqual([3, -3, -2, 0, 0]);
+		expect(at('round(-1.005, 2)')).toBe(-1.01);
+		expect(Object.is(roundTo(-0.4), 0)).toBe(true);
+	});
+
+	const flow = (when: string, head = '') => `
 id: t
 version: '1'
+${head}
 vars:
-  hot: { default: 1 }
-  other: { default: 0 }
+  v: { default: 1 }
 nodes:
   - { id: s, type: start }
-  - { id: q, type: question, answer: boolean }
-  - { id: m, type: match }
-  - { id: c, type: count, var: other }
-  - { id: j, type: merge }
-  - { id: q2, type: question, answer: text }
+  - { id: q, type: question, answer: number, required: false, label: 台数 }
+  - { id: c, type: count, var: v, by: 'q * 100', label: 台数ぶんの料金 }
   - { id: r, type: result, label: r }
-  - { id: i, type: interrupt, when: '$hot > 0' }
+  - { id: i, type: interrupt, when: '${when}' }
   - { id: ri, type: result, label: ri }
 edges:
   - { from: s, to: q }
-  - { from: q, to: m }
-  - { from: m, to: c, when: 'q' }
-  - { from: m, to: j, when: else }
-  - { from: c, to: j }
-  - { from: j, to: q2 }
-  - { from: q2, to: r }
+  - { from: q, to: c }
+  - { from: c, to: r }
   - { from: i, to: ri }
-`).schema!;
-		expect(walkForm(s, {}, {}).answered).toEqual(['q']);
-		expect(walkForm(s, {}, { q: true }).outcome?.id).toBe('ri');
-		expect(walkForm(s, {}, { q: false }).answered).toEqual(['q', 'q2']);
+`;
+	it('割り込み: はじめから条件を満たすなら、最初の設問より前に起きる', () => {
+		const s = parseSchema(flow('::region == "US"', 'params:\n  region: { type: text, default: JP }')).schema!;
+		const us = walk(s, { region: 'US' }, {}, 0);
+		expect([us.interruptedBy, us.outcome?.id, us.answered]).toEqual(['i', 'ri', []]);
+		expect(walkForm(s, { region: 'US' }, {}).outcome?.id).toBe('ri');
+		expect(walk(s, { region: 'JP' }, {}, 0).current?.id).toBe('q');
 	});
-	it('constructor は id に使えない', () => {
-		expect(errors(base('', '').replace(/id: \w+, type: start/, 'id: constructor, type: start')).join()).toContain('予約語');
+	it('割り込み: 変数のはじめの値だけで必ず起きるものは注意にする', () => {
+		expect(warnings(flow('$v >= 1')).join()).toContain('開始直後に必ず起きます');
+		expect(warnings(flow('$v >= 2'))).toEqual([]);
+	});
+	it('未回答のせいで足されなかった加算がわかる', () => {
+		const s = parseSchema(flow('$v >= 999')).schema!;
+		expect(uncounted(s, walk(s, {}, {}, 9))).toEqual([{ node: 'c', label: '台数ぶんの料金', unanswered: ['台数'] }]);
+		expect(uncounted(s, walk(s, {}, { q: 1 }, 9))).toEqual([]);
+	});
+	it('テンプレートのテストでは、計算できずに飛ばされる加算が無い', () => {
+		for (const t of TEMPLATES) {
+			const s = parseSchema(t.yaml).schema!;
+			for (const c of parseTests(t.tests).tests) expect(uncounted(s, runTest(s, c).walk), `${t.id}: ${c.name}`).toEqual([]);
+		}
+	});
+	it('名前を変えたら、テストケースYAMLの同じ名前も書き換える', () => {
+		const src = `# メモ
+schema: t
+tests:
+  - name: q のテスト
+    params: { region: US }
+    answers: { q: 1, w: q }
+    expect: { result: r, interrupted_by: i, asked: [q, w], not_asked: [q] }
+`;
+		const node = renameInTests(src, { kind: 'node', from: 'q', to: 'cars' });
+		expect(node).toContain('# メモ');
+		const [t] = parseTests(node).tests;
+		expect(t.name).toBe('q のテスト');
+		expect(t.answers).toEqual({ cars: 1, w: 'q' });
+		expect(t.expect).toMatchObject({ asked: ['cars', 'w'], not_asked: ['cars'] });
+		expect(parseTests(renameInTests(src, { kind: 'node', from: 'r', to: 'done' })).tests[0].expect.result).toBe('done');
+		expect(parseTests(renameInTests(src, { kind: 'param', from: 'region', to: 'area' })).tests[0].params).toEqual({ area: 'US' });
+		expect(parseTests(renameInTests(src, { kind: 'graph', from: 't', to: 'u' })).schemaId).toBe('u');
+		// 関係のない名前なら、書式も含めてそのまま
+		expect(renameInTests(src, { kind: 'node', from: 'none', to: 'x' })).toBe(src);
 	});
 });

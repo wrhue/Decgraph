@@ -281,3 +281,53 @@ export function renameNode(text: string, oldId: string, newId: string): string {
 		return true;
 	});
 }
+
+// ---------------------------------------------------------------- テストケースYAML
+
+/** スキーマ側で名前を変えたもの */
+export type Renamed = { kind: 'node' | 'param' | 'graph'; from: string; to: string };
+
+/** スキーマで名前を変えたとき、テストケースYAMLに書いてある同じ名前も書き換える。変えるところが無ければ元の文字列のまま */
+export function renameInTests(text: string, { kind, from, to }: Renamed): string {
+	return edit(text, (doc) => {
+		if (!isMap(doc.contents)) return false;
+		if (kind === 'graph') {
+			if (String(doc.get('schema')) !== from) return false;
+			doc.set('schema', to);
+			return true;
+		}
+		let changed = false;
+		const renameKey = (map: unknown) => {
+			if (!isMap(map) || map.has(to)) return;
+			const key = map.items.find((p) => isScalar(p.key) && String(p.key.value) === from)?.key;
+			if (!isScalar(key)) return;
+			key.value = to;
+			changed = true;
+		};
+		const tests = doc.get('tests');
+		for (const t of isSeq(tests) ? tests.items : []) {
+			if (!isMap(t)) continue;
+			if (kind === 'param') {
+				renameKey(t.get('params'));
+				continue;
+			}
+			renameKey(t.get('answers'));
+			const expect = t.get('expect');
+			if (!isMap(expect)) continue;
+			for (const k of ['result', 'interrupted_by']) {
+				if (expect.get(k) !== from) continue;
+				expect.set(k, to);
+				changed = true;
+			}
+			for (const k of ['asked', 'not_asked']) {
+				const list = expect.get(k);
+				for (const x of isSeq(list) ? list.items : []) {
+					if (!isScalar(x) || x.value !== from) continue;
+					x.value = to;
+					changed = true;
+				}
+			}
+		}
+		return changed;
+	});
+}

@@ -467,10 +467,10 @@ export function callsFn(e: Expr, fn: string): boolean {
  * そのまま切り上げ・切り捨てると 1 ずれるので、丸める前に通す
  */
 const tidy = (n: number) => Number(n.toPrecision(15));
-/** 小数点以下 digits 桁に四捨五入する。-0 は 0 にする */
+/** 小数点以下 digits 桁に四捨五入する。負の数は Excel と同じく 0 から遠いほうへ(-2.5 → -3)。-0 は 0 にする */
 export function roundTo(n: number, digits = 0): number {
 	const k = 10 ** digits;
-	return Math.round(tidy(n * k)) / k + 0;
+	return (Math.sign(n) * Math.round(tidy(Math.abs(n) * k))) / k + 0;
 }
 
 function callFn(fn: string, a: Value[], s: Scope): Value {
@@ -520,7 +520,7 @@ function optionValue(e: { name: string; prop?: string }, s: Scope): Value {
 	return sum;
 }
 
-/** 式の値を求める。条件(比較・論理)は true / false になる */
+/** 式の値を求める。条件(比較・論理)は true / false、未回答のせいで決まらなければ null になる */
 export function calc(e: Expr, s: Scope): Value {
 	switch (e.k) {
 		case 'lit':
@@ -541,16 +541,34 @@ export function calc(e: Expr, s: Scope): Value {
 			if (e.op === '/') return r === 0 ? null : l / r;
 			return e.op === '+' ? l + r : e.op === '-' ? l - r : l * r;
 		}
-		case 'cond':
-			return evaluate(e.c, s) ? calc(e.a, s) : calc(e.b, s);
-		default:
-			return evaluate(e, s);
+		case 'cond': {
+			// 条件が決まらないなら、どちらの値も選ばない
+			const c = calc(e.c, s);
+			return c === null ? null : calc(c === true ? e.a : e.b, s);
+		}
+		case 'not': {
+			const v = calc(e.e, s);
+			return v === null ? null : v !== true;
+		}
+		case 'logic': {
+			// 片方だけで決まる(偽 && ?、真 || ?)なら、もう片方が未回答でも決まる
+			const decides = e.op === '||';
+			const l = calc(e.l, s);
+			if (l === decides) return decides;
+			const r = calc(e.r, s);
+			if (r === decides) return decides;
+			return l === null || r === null ? null : !decides;
+		}
+		case 'cmp':
+			return compare(e.op, calc(e.l, s), calc(e.r, s));
 	}
 }
 
-function compare(op: CmpOp, l: Value, r: Value): boolean {
-	// 未回答(null)を含む比較は、!= も含めてすべて偽
-	if (l === null || r === null) return false;
+function compare(op: CmpOp, l: Value, r: Value): boolean | null {
+	// 何も選んでいない複数選択は「含まない」(count() が 0 になるのと同じ)
+	if (op === 'contains' && l === null) return false;
+	// 未回答(null)を含む比較は、!= も含めて決まらない。条件としては当てはまらない扱いになる
+	if (l === null || r === null) return null;
 	if (op === 'contains') {
 		if (Array.isArray(l)) return !Array.isArray(r) && l.includes(r);
 		return typeof l === 'string' && typeof r === 'string' && l.includes(r);
@@ -568,18 +586,5 @@ function compare(op: CmpOp, l: Value, r: Value): boolean {
 	return l <= r;
 }
 
-/** 条件式を評価する。真になるのは結果が true のときだけ(文字列や数値は真にならない)。 */
-export function evaluate(e: Expr, s: Scope): boolean {
-	switch (e.k) {
-		case 'not':
-			return !evaluate(e.e, s);
-		case 'logic':
-			return e.op === '&&'
-				? evaluate(e.l, s) && evaluate(e.r, s)
-				: evaluate(e.l, s) || evaluate(e.r, s);
-		case 'cmp':
-			return compare(e.op, calc(e.l, s), calc(e.r, s));
-		default:
-			return calc(e, s) === true;
-	}
-}
+/** 条件式を評価する。真になるのは結果が true のときだけ(未回答で決まらないもの・文字列・数値は真にならない)。 */
+export const evaluate = (e: Expr, s: Scope): boolean => calc(e, s) === true;

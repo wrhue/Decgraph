@@ -534,6 +534,11 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		}
 		if (n.type === 'interrupt') {
 			if (outs.length === 0) warn(`割り込み「${n.id}」から線が出ていません`, { node: n.id });
+			// パラメーターしだいで変わるものは除く。変数だけの条件は、はじめの値で成り立つかがわかる
+			const vars = Object.fromEntries(schema.vars.map((v) => [v.name, v.default]));
+			if (n.expr && collectRefs(n.expr).every((r) => r.kind === 'var') && evaluate(n.expr, { answers: {}, params: {}, nodeIds: new Set(), vars })) {
+				warn(`割り込み「${n.id}」は、変数のはじめの値のままで条件を満たすため、開始直後に必ず起きます`, { node: n.id });
+			}
 			// 割り込みはどこからでも起きるので、どの設問を通ったかは分からない
 			const where = `割り込み「${n.id}」`;
 			for (const ref of n.expr ? collectRefs(n.expr) : []) {

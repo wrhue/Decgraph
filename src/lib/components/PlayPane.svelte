@@ -17,10 +17,12 @@
 		initialParams,
 		isEmpty,
 		outcomeText,
+		uncounted,
 		type AnswerMode,
 		type FormGap,
 		type WalkResult
 	} from '#lib/core/play.ts';
+	import { roundTo } from '#lib/core/expr.ts';
 	import type { Problem, Scalar, Schema, Value } from '#lib/core/types.ts';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -154,9 +156,11 @@
 	);
 	const finished = $derived(!!result && !result.current);
 	const details = $derived(schema && result?.outcome ? breakdown(schema, result) : []);
+	/** 計算できず、変数に反映しなかった加算 */
+	const missing = $derived(schema && result?.outcome ? uncounted(schema, result) : []);
 	/** 内訳の数値。小数は四捨五入し、増減には符号を付ける */
 	const num = (v: number, sign = false) =>
-		(sign && Math.round(v) > 0 ? '+' : '') + (Math.round(v) + 0).toLocaleString('ja-JP');
+		(sign && roundTo(v) > 0 ? '+' : '') + roundTo(v).toLocaleString('ja-JP');
 	/** 回答を画面用の日本語にする。選択肢は value ではなく label を出す */
 	function show(id: string, v: Value): string {
 		if (v === null) return '(未回答)';
@@ -195,6 +199,18 @@
 						</tfoot>
 					</table>
 				{/each}
+				{#if missing.length}
+					<div class="missing">
+						<strong><TriangleAlert size={13} />この結果に含めていない項目</strong>
+						<ul>
+							{#each missing as m, i (i)}
+								<li>
+									{m.label}<span>({m.unanswered.length ? `${m.unanswered.map((q) => `「${q}」`).join('・')}が未回答のため` : '計算できなかったため'})</span>
+								</li>
+							{/each}
+						</ul>
+					</div>
+				{/if}
 				{#if !full}<code class="outcome-id">{result.outcome.id}</code>{/if}
 			</div>
 		{:else if result.stuckAt}
@@ -606,6 +622,25 @@
 	/* 見積もりの内訳など、改行した説明はそのまま改行して見せる */
 	.outcome .outcome-desc {
 		white-space: pre-line;
+	}
+	.outcome .missing {
+		margin-top: 10px;
+		padding: 8px 10px;
+		border-radius: 8px;
+		background: var(--amber-soft);
+		font-size: 12.5px;
+	}
+	.outcome .missing strong {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+	}
+	.outcome .missing ul {
+		margin: 4px 0 0;
+		padding-left: 18px;
+	}
+	.outcome .missing span {
+		color: var(--muted);
 	}
 	.outcome .interrupted {
 		display: flex;

@@ -38,6 +38,7 @@
 		addParam,
 		removeParam,
 		renameGraph,
+		renameInTests,
 		setEdgeWhen,
 		setGraphField,
 		locateNode,
@@ -45,7 +46,8 @@
 		setNodeField,
 		setNodeOptions,
 		setNodePos,
-		updateParam
+		updateParam,
+		type Renamed
 	} from '#lib/core/yaml-edit.ts';
 	import { openYaml, saveYamlAs, writeYaml } from '#lib/file.ts';
 	import { TEMPLATES, type Template } from '#lib/templates/index.ts';
@@ -269,6 +271,23 @@
 		started = false;
 		answers = {};
 		step = 0;
+	}
+
+	/**
+	 * スキーマの中の名前を変える。このスキーマのテストケースYAMLに書いてある同じ名前も書き換える
+	 * (別のスキーマのテストを開いているときは触らない)
+	 */
+	function rename(nextYaml: string, r: Renamed) {
+		if (r.from === r.to || nextYaml === yamlText) return;
+		const mine = !testParsed.schemaId || testParsed.schemaId === schema?.id;
+		yamlText = nextYaml;
+		if (!mine) return;
+		const next = renameInTests(testText, r);
+		if (next === testText) return;
+		// まだ何も書いていないテストは、書き換えても「未保存の変更」にしない
+		if (!testDirty && !testFile && !testParsed.tests.length) savedTestText = next;
+		else flash(`テストケースの「${r.from}」も「${r.to}」に書き換えました`);
+		testText = next;
 	}
 
 	/** 別のスキーマに入れ替える。前のスキーマの選択・注目・回答・テストは持ち越さない */
@@ -583,7 +602,7 @@
 					{insets}
 					onfield={(id, key, value) => (yamlText = setNodeField(yamlText, id, key, value))}
 					onoptions={(id, options) => (yamlText = setNodeOptions(yamlText, id, options))}
-					onrename={(oldId, newId) => (yamlText = renameNode(yamlText, oldId, newId))}
+					onrename={(oldId, newId) => rename(renameNode(yamlText, oldId, newId), { kind: 'node', from: oldId, to: newId })}
 				/>
 			{:else}
 				<div class="empty">
@@ -625,9 +644,13 @@
 					<ParamPanel
 						{schema}
 						onfield={(key, value) => (yamlText = setGraphField(yamlText, key, value))}
-						onrename={(id) => (yamlText = renameGraph(yamlText, id))}
+						onrename={(id) => rename(renameGraph(yamlText, id), { kind: 'graph', from: schema.id, to: id })}
 						onadd={(f) => (yamlText = addParam(yamlText, f))}
-						onupdate={(oldName, f) => (yamlText = updateParam(yamlText, oldName, f))}
+						onupdate={(oldName, f) => {
+							const next = updateParam(yamlText, oldName, f);
+							if (f.name === oldName) yamlText = next;
+							else rename(next, { kind: 'param', from: oldName, to: f.name });
+						}}
 						onremove={(name) => (yamlText = removeParam(yamlText, name))}
 						spotlight={spotTarget}
 						onspot={spot}

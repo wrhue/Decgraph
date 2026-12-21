@@ -6,6 +6,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import PanelRightClose from '@lucide/svelte/icons/panel-right-close';
 	import { breakdown, outcomeText } from '#lib/core/play.ts';
+	import { roundTo } from '#lib/core/expr.ts';
 	import type { TestCase, TestRun } from '#lib/core/testcase.ts';
 	import type { Scalar, Schema, Value } from '#lib/core/types.ts';
 
@@ -34,7 +35,7 @@
 		return Array.isArray(v) ? v.map(label).join('、') : label(v);
 	}
 	const details = $derived(schema && run ? breakdown(schema, run.walk) : []);
-	const num = (v: number, sign = false) => (sign && Math.round(v) > 0 ? '+' : '') + (Math.round(v) + 0).toLocaleString('ja-JP');
+	const num = (v: number, sign = false) => (sign && roundTo(v) > 0 ? '+' : '') + roundTo(v).toLocaleString('ja-JP');
 </script>
 
 <div class="pane">
