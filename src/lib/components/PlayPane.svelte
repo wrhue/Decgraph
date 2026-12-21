@@ -13,6 +13,7 @@
 		breakdown,
 		buildAnswerYaml,
 		checkAnswer,
+		fitsParam,
 		initialParams,
 		isEmpty,
 		outcomeText,
@@ -129,7 +130,18 @@
 		schema ? initialParams(schema, new URLSearchParams(location.search)) : {}
 	);
 	let overrides = $state<Record<string, Value>>({});
-	const paramValue = (name: string) => (name in overrides ? overrides[name] : defaults[name]);
+	/** 入力した値。型が変わって合わなくなったものは使わない(null は、入力欄を空にした) */
+	const paramValue = (name: string) => {
+		const def = schema?.params.find((p) => p.name === name);
+		const v = overrides[name];
+		return name in overrides && def && (v === null || fitsParam(def, v)) ? v : defaults[name];
+	};
+	// 別のスキーマに替わったら、前のスキーマで入力した値は捨てる
+	const schemaId = $derived(schema?.id);
+	$effect(() => {
+		void schemaId;
+		overrides = {};
+	});
 	const start = (e: SubmitEvent) => {
 		e.preventDefault();
 		onstart(Object.fromEntries((schema?.params ?? []).map((p) => [p.name, paramValue(p.name)])));
@@ -144,7 +156,7 @@
 	const details = $derived(schema && result?.outcome ? breakdown(schema, result) : []);
 	/** 内訳の数値。小数は四捨五入し、増減には符号を付ける */
 	const num = (v: number, sign = false) =>
-		(sign && Math.round(v) > 0 ? '+' : '') + Math.round(v).toLocaleString('ja-JP');
+		(sign && Math.round(v) > 0 ? '+' : '') + (Math.round(v) + 0).toLocaleString('ja-JP');
 	/** 回答を画面用の日本語にする。選択肢は value ではなく label を出す */
 	function show(id: string, v: Value): string {
 		if (v === null) return '(未回答)';
@@ -175,7 +187,7 @@
 						<caption>{d.label}の内訳</caption>
 						<tbody>
 							{#each d.rows as r, i (i)}
-								<tr class:minus={r.delta < 0}><th>{r.label}</th><td>{num(r.delta, true)}</td></tr>
+								<tr class:minus={r.delta < 0}><th>{r.label}</th><td>{num(r.delta, r.node !== '')}</td></tr>
 							{/each}
 						</tbody>
 						<tfoot>
@@ -184,6 +196,12 @@
 					</table>
 				{/each}
 				{#if !full}<code class="outcome-id">{result.outcome.id}</code>{/if}
+			</div>
+		{:else if result.stuckAt}
+			<div class="done">
+				<span class="badge warn"><TriangleAlert size={22} /></span>
+				<h3>判定を出せませんでした</h3>
+				<p class="hint">分岐「{result.stuckAt}」で、どの線の条件にも当てはまらず、そこで終わりました。{full ? '' : 'else の線を足すか、条件を見直してください。'}</p>
 			</div>
 		{:else}
 			<div class="done">

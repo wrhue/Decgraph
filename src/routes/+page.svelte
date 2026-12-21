@@ -31,7 +31,7 @@
 	import { AI_PROMPTS } from '#lib/prompts/index.ts';
 	import Graph from '#lib/components/Graph.svelte';
 	import PlayPane from '#lib/components/PlayPane.svelte';
-	import { walk, walkForm, type AnswerMode } from '#lib/core/play.ts';
+	import { currentParams, walkForm, walkStep, type AnswerMode } from '#lib/core/play.ts';
 	import { hasErrors, parseSchema, refUsers, type NamedRef } from '#lib/core/schema.ts';
 	import type { Value } from '#lib/core/types.ts';
 	import {
@@ -241,7 +241,9 @@
 
 	// --- 再生
 	let started = $state(false);
-	let params = $state.raw<Record<string, Value>>({});
+	let startParams = $state.raw<Record<string, Value>>({});
+	/** 回答の途中でパラメーターを足したり変えたりしても、今のスキーマに合う値にする */
+	const params = $derived(schema ? currentParams(schema, startParams) : startParams);
 	let answers = $state<Record<string, Value>>({});
 	let step = $state(0);
 	/** 回答のしかた。一画面(form)が既定 */
@@ -254,11 +256,11 @@
 		schema && started && !hasErrors(problems)
 			? answerMode === 'form'
 				? walkForm(schema, params, answers)
-				: walk(schema, params, answers, step)
+				: walkStep(schema, params, answers, step)
 			: null
 	);
 	function setAnswerMode(m: AnswerMode) {
-		// 一問ずつに切り替えるときは、一画面で止まっていた設問から続ける
+		// 一問ずつに切り替えるときは、一画面で出ていた設問の次から続ける(まだ答えていない設問があれば、walkStep がそこで止める)
 		if (m === 'step' && answerMode === 'form') step = result?.answered.length ?? 0;
 		answerMode = m;
 	}
@@ -328,28 +330,32 @@
 
 	const saveTestsAs = () =>
 		guard(async () => {
-			const saved = await saveYamlAs(testText, testFile?.name ?? `${schema?.id || 'schema'}.tests.yaml`);
+			const text = testText;
+			const saved = await saveYamlAs(text, testFile?.name ?? `${schema?.id || 'schema'}.tests.yaml`);
 			if (!saved) return;
 			testFile = saved;
-			savedTestText = testText;
+			savedTestText = text;
 			flash(`${saved.name} を保存しました`);
 		});
 	const saveTests = () => {
 		const handle = testFile?.handle;
 		if (!handle) return saveTestsAs();
 		return guard(async () => {
-			await writeYaml(handle, testText);
-			savedTestText = testText;
+			// 書き込みを待つ間に入力した分を「保存済み」にしない
+			const text = testText;
+			await writeYaml(handle, text);
+			savedTestText = text;
 			flash(`${testFile?.name} を上書き保存しました`);
 		});
 	};
 
 	const saveSchemaAs = () =>
 		guard(async () => {
-			const saved = await saveYamlAs(yamlText, file?.name ?? `${schema?.id || 'schema'}.yaml`);
+			const text = yamlText;
+			const saved = await saveYamlAs(text, file?.name ?? `${schema?.id || 'schema'}.yaml`);
 			if (!saved) return;
 			file = saved;
-			savedText = yamlText;
+			savedText = text;
 			flash(`${saved.name} を保存しました`);
 		});
 
@@ -357,8 +363,9 @@
 		const handle = file?.handle;
 		if (!handle) return saveSchemaAs();
 		return guard(async () => {
-			await writeYaml(handle, yamlText);
-			savedText = yamlText;
+			const text = yamlText;
+			await writeYaml(handle, text);
+			savedText = text;
 			flash(`${file?.name} を上書き保存しました`);
 		});
 	};
@@ -772,7 +779,7 @@
 					{answers}
 					{result}
 					onstart={(p) => {
-						params = p;
+						startParams = p;
 						answers = {};
 						step = 0;
 						started = true;

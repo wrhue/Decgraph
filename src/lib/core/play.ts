@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { calc, collectRefs, evaluate, fillTemplate, type Expr, type Scope } from './expr';
+import { calc, collectRefs, evaluate, fillTemplate, isDate, type Expr, type Scope } from './expr';
 import { mergePoint } from './schema';
 import type { EdgeDef, NodeDef, ParamDef, Scalar, Schema, Value } from './types';
 
@@ -19,6 +19,8 @@ export interface WalkResult {
 	current: NodeDef | null;
 	/** 終了時にたどり着いた判定。判定以外で終わったときは null */
 	outcome: NodeDef | null;
+	/** どの線にも当てはまらず、そこで終わった分岐のid。最後まで進めたなら null */
+	stuckAt: string | null;
 	/** グラフの変数の現在値 */
 	vars: Record<string, number>;
 	/** 割り込みが起きたら、その割り込みノードのid */
@@ -72,6 +74,39 @@ export function walk(
 }
 
 /**
+ * 一問ずつ答えるときの進み方。step 問目より手前に、答えの要る設問(必須で空・入力チェックに通らない)があれば、そこで止まる。
+ * 一画面から切り替えたときや、回答の途中でスキーマを書き換えたときに、答えていない設問を飛ばして判定が出るのを防ぐ。
+ */
+export function walkStep(
+	schema: Schema,
+	params: Record<string, Value>,
+	answers: Record<string, Value>,
+	step: number,
+	today?: string
+): WalkResult {
+	const w = walk(schema, params, answers, step, today);
+	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
+	const bad = w.answered.findIndex((id) => checkAnswer(byId.get(id)!, normalizeAnswer(answers[id])) !== null);
+	return bad < 0 ? w : walk(schema, params, answers, bad, today);
+}
+
+/**
+ * 回答を始めた後にスキーマのパラメーターが変わっても使える値にそろえる。
+ * 足された・名前や型の変わったパラメーターは既定値にする
+ */
+export function currentParams(schema: Schema, params: Record<string, Value>): Record<string, Value> {
+	return Object.fromEntries(
+		schema.params.map((p) => {
+			const v = params[p.name];
+			return [p.name, v === null || fitsParam(p, v) ? v : p.default];
+		})
+	);
+}
+
+/** 値がパラメーターの型に合うか */
+export const fitsParam = (p: ParamDef, v: Value | undefined): boolean => typeof v === (p.type === 'text' ? 'string' : p.type);
+
+/**
  * 一画面で答えるときの進み方。設問は答えが無くても通り抜ける。
  * 「まだ決まっていない設問」(必須なのに空・入力チェックに通らない)を読む分岐に来たら、
  * どの枝でも必ず通る合流点へ飛んで先へ進む。枝の中の設問は出さず、枝の中の設問と、枝の中の加算が書く変数は
@@ -107,6 +142,7 @@ function run(
 		values: {},
 		current: null,
 		outcome: null,
+		stuckAt: null,
 		vars: Object.fromEntries(schema.vars.map((v) => [v.name, v.default])),
 		interruptedBy: null,
 		steps: [],
@@ -147,7 +183,8 @@ function run(
 
 	/**
 	 * 決まらない分岐の枝を飛ばして、合流点のノードを返す。飛ばせないなら null。
-	 * 枝の中で割り込みが起きるかもしれない(割り込みの読む変数を枝の中で書く)ときも飛ばせない
+	 * 枝の中で割り込みが起きるかもしれないときも飛ばせない。割り込みは加算のたびに調べるので、
+	 * 枝の中の加算が割り込みの読む変数を書くときと、今の値でもう条件を満たしているときに起きうる
 	 */
 	const skipBranch = (id: string): NodeDef | null => {
 		const m = mergePoint(schema, id);
@@ -157,7 +194,10 @@ function run(
 		const written = new Set(arm.flatMap((n) => (n.type === 'count' && n.var ? [n.var] : [])));
 		const mayInterrupt =
 			!res.interruptedBy &&
-			interrupts.some((n) => collectRefs(n.expr!).some((r) => r.kind === 'var' && written.has(r.name)));
+			written.size > 0 &&
+			interrupts.some(
+				(n) => evaluate(n.expr!, scope({})) || collectRefs(n.expr!).some((r) => r.kind === 'var' && written.has(r.name))
+			);
 		if (mayInterrupt) return null;
 		for (const n of arm) if (n.type === 'question') unknownQ.add(n.id);
 		for (const v of written) unknownVar.add(v);
@@ -232,7 +272,10 @@ function run(
 				continue;
 			}
 		}
-		if (!edge) break;
+		if (!edge) {
+			if (node.type === 'match') res.stuckAt = node.id;
+			break;
+		}
 		res.takenEdges.push(edge.index);
 		node = byId.get(edge.to);
 	}
@@ -266,7 +309,10 @@ export interface Breakdown {
 	total: number;
 }
 
-/** 判定結果に出す内訳。変数ごとに、増減のあった加算ノードを通った順に並べる(四捨五入して 0 になるものは省く) */
+/**
+ * 判定結果に出す内訳。変数ごとに、増減のあった加算ノードを通った順に並べる(四捨五入して 0 になるものは省く)。
+ * 0 から始まらない変数は、足して合計になるように、はじめの値を先頭に置く
+ */
 export function breakdown(schema: Schema, result: WalkResult): Breakdown[] {
 	const byId = new Map(schema.nodes.map((n) => [n.id, n]));
 	return schema.vars
@@ -278,7 +324,11 @@ export function breakdown(schema: Schema, result: WalkResult): Breakdown[] {
 				.map((s) => ({ node: s.node, label: byId.get(s.node)?.label ?? s.node, delta: s.delta })),
 			total: result.vars[v.name] ?? v.default
 		}))
-		.filter((b) => b.rows.length > 0);
+		.filter((b) => b.rows.length > 0)
+		.map((b) => {
+			const first = schema.vars.find((v) => v.name === b.var)!.default;
+			return Math.round(first) === 0 ? b : { ...b, rows: [{ node: '', label: 'はじめの値', delta: first }, ...b.rows] };
+		});
 }
 
 export function isEmpty(v: Value | undefined): boolean {
@@ -311,8 +361,8 @@ export function checkAnswer(node: NodeDef, v: Value): string | null {
 			if (!Array.isArray(v) || !v.every(inOptions)) return '選択肢から選んでください';
 			break;
 		case 'date':
-			if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) {
-				return '日付を YYYY-MM-DD の形で入力してください';
+			if (!isDate(v)) {
+				return '実在する日付を YYYY-MM-DD の形で入力してください';
 			}
 			break;
 		case 'text':

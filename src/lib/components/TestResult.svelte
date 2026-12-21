@@ -34,7 +34,7 @@
 		return Array.isArray(v) ? v.map(label).join('、') : label(v);
 	}
 	const details = $derived(schema && run ? breakdown(schema, run.walk) : []);
-	const num = (v: number, sign = false) => (sign && Math.round(v) > 0 ? '+' : '') + Math.round(v).toLocaleString('ja-JP');
+	const num = (v: number, sign = false) => (sign && Math.round(v) > 0 ? '+' : '') + (Math.round(v) + 0).toLocaleString('ja-JP');
 </script>
 
 <div class="pane">
@@ -97,7 +97,7 @@
 							<caption>{d.label}の内訳</caption>
 							<tbody>
 								{#each d.rows as r, i (i)}
-									<tr><th>{r.label}</th><td>{num(r.delta, true)}</td></tr>
+									<tr><th>{r.label}</th><td>{num(r.delta, r.node !== '')}</td></tr>
 								{/each}
 							</tbody>
 							<tfoot><tr><th>合計</th><td>{num(d.total)}</td></tr></tfoot>

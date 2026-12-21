@@ -36,8 +36,8 @@
 		onpick: (id: string) => void;
 	} = $props();
 
-	/** このパラメーターを条件に使っている分岐(線)の数 */
-	const usage = $derived(users.edges.length);
+	/** このパラメーターを使っているノードの数(分岐・割り込みの条件、加算の式、判定の文) */
+	const usage = $derived(users.reads.length);
 
 	const fields = (patch: Partial<ParamFields>): ParamFields => ({
 		name: param.name,
@@ -76,7 +76,7 @@
 	};
 
 	function remove() {
-		if (usage > 0 && !confirm(`「${param.name}」は ${usage} か所の分岐で使われています。削除しますか?`)) return;
+		if (usage > 0 && !confirm(`「${param.name}」は ${usage} か所で使われています。削除しますか?`)) return;
 		onremove();
 	}
 </script>
@@ -172,7 +172,7 @@
 
 			<div class="foot">
 				<span class="usage">
-					{usage ? `${usage} か所の分岐で使用中` : 'どの分岐でもまだ使われていません'}
+					{usage ? `${usage} か所で使用中` : 'まだどこでも使われていません'}
 				</span>
 				<button class="btn ghost danger" onclick={remove}><Trash2 size={14} />削除</button>
 			</div>

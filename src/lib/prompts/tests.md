@@ -40,7 +40,7 @@ tests:
 | `answers` | 設問の `id`: 回答。その道で聞かれる設問には、すべて回答を書く(必須の設問の回答が無いと失敗)。聞かれない設問は書かない |
 | `expect.result` | たどり着く `result` の `id`(判定なしで終わるなら `null`) |
 | `expect.interrupted_by` | 起きる割り込みの `id`(起きないなら `null`) |
-| `expect.vars` | 変数の値(小数は四捨五入して比べる)。例: `{ fee: 1404 }` |
+| `expect.vars` | 変数の値(期待に書いた桁まで四捨五入して比べる)。例: `{ fee: 1404 }` |
 | `expect.asked` | 聞かれる設問を、聞かれる順にすべて |
 | `expect.not_asked` | 聞かれない設問 |
 | `expect.text` | 判定の文(`label` と `description`)に含まれる文字 |

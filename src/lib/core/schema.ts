@@ -1,5 +1,5 @@
 import { isScalar, parseDocument } from 'yaml';
-import { collectRefs, evaluate, ExprError, parseExpr, templateExprs, type Expr, type Ref } from './expr';
+import { callsFn, collectRefs, evaluate, ExprError, isDate, parseExpr, templateExprs, type Expr, type Ref } from './expr';
 import type {
 	AnswerType,
 	EdgeDef,
@@ -15,7 +15,8 @@ import type {
 
 export const UID_RE = /^[a-z][a-z0-9_]*$/;
 export const VERSION_RE = /^[A-Za-z0-9.]+$/;
-const RESERVED = new Set(['true', 'false', 'else', 'contains', 'and', 'or', 'not']);
+// constructor は、JavaScript のオブジェクトが初めから持つ名前。回答を id で引くときに取り違える
+const RESERVED = new Set(['true', 'false', 'else', 'contains', 'and', 'or', 'not', 'constructor']);
 const NODE_TYPES = ['start', 'question', 'match', 'merge', 'count', 'interrupt', 'result'];
 const ANSWER_TYPES: AnswerType[] = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
 const PARAM_TYPES: ParamType[] = ['text', 'number', 'boolean'];
@@ -39,7 +40,6 @@ const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
 const isScalarValue = (v: unknown): v is Scalar =>
 	typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** 文中の {{ 式 }}(判定の文でだけ計算される) */
 const HAS_TEMPLATE = /\{\{.+?\}\}/;
 /** 文字列・数値・真偽値を文字にする(`label: 2026` のように数字だけ書いても文として読む) */
@@ -388,9 +388,9 @@ export function parseSchema(text: string): ParseResult {
 				const ok =
 					node.answer === 'number'
 						? typeof v === 'number'
-						: node.answer === 'date' && typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+						: node.answer === 'date' && isDate(v);
 				if (ok) node[k] = v as number | string;
-				else err(`「${nid}」の ${k} は、number の設問では数値、date の設問では YYYY-MM-DD で指定してください`, { node: nid });
+				else err(`「${nid}」の ${k} は、number の設問では数値、date の設問では実在する日付(YYYY-MM-DD)で指定してください`, { node: nid });
 			}
 			if (typeof node.min === typeof node.max && node.min !== undefined && node.min > node.max!) {
 				err(`「${nid}」の min が max より大きくなっています`, { node: nid });
@@ -583,11 +583,13 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		if (!q || q.type !== 'question' || refs.some((r) => r.kind !== 'bare' || r.prop || r.name !== q.id)) continue;
 		const values: Scalar[] | null =
 			q.answer === 'select' ? (q.options ?? []).map((o) => o.value) : q.answer === 'boolean' ? [true, false] : null;
-		const missed = (values ?? []).filter(
+		// 任意の設問や、通らずにここへ来る経路のある設問は、未回答(null)のこともある
+		const maybeEmpty = !q.required || entries.some((id) => reachable(schema, id, q.id).has(n.id));
+		const missed = (values ? [...values, ...(maybeEmpty ? [null] : [])] : []).filter(
 			(v) => !outs.some((e) => evaluate(e.expr!, { answers: { [q.id]: v }, params: {}, nodeIds }))
 		);
 		if (missed.length) {
-			const names = missed.map((v) => (v === true ? 'はい' : v === false ? 'いいえ' : String(v))).join('、');
+			const names = missed.map((v) => (v === null ? '未回答' : v === true ? 'はい' : v === false ? 'いいえ' : String(v))).join('、');
 			warn(
 				`match「${n.id}」: 「${q.id}」が ${names} のとき、どの線にも当てはまらず、そこで終了します。else の線を足すか、条件を見直してください`,
 				{ node: n.id }
@@ -644,8 +646,8 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		if (q.answer === 'select') return { t: kindOfValues(values ?? []), sel: true, name: e.name, values };
 		return { t: ANSWER_KIND[q.answer], date: q.answer === 'date', name: e.name, values };
 	};
-	/** 日付の場所に書いた文字列が YYYY-MM-DD の形か */
-	const badDate = (e: Expr) => e.k === 'lit' && typeof e.value === 'string' && !DATE_RE.test(e.value);
+	/** 日付の場所に書いた文字列が、YYYY-MM-DD の実在する日付でないか */
+	const badDate = (e: Expr) => e.k === 'lit' && typeof e.value === 'string' && !isDate(e.value);
 	const quote = (v: Scalar) => (typeof v === 'string' ? `"${v}"` : String(v));
 	const show = (e: Expr, k: Kind) => (e.k === 'lit' ? quote(e.value) : `「${k.name ?? '式'}」`);
 	/** 種類がわかっていて、want と違うか */
@@ -699,7 +701,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 					for (const a of e.args) {
 						const k = kindOf(a);
 						if (isNot(k, 'string')) err(`${where}: years_between() には日付を渡します(${show(a, k)}は${KIND_JA[k.t]})`, at);
-						else if (badDate(a)) err(`${where}: years_between() の日付 ${show(a, k)} は "2026-01-31" の形(YYYY-MM-DD)で書きます`, at);
+						else if (badDate(a)) err(`${where}: years_between() の日付 ${show(a, k)} は、実在する日付を "2026-01-31" の形(YYYY-MM-DD)で書きます`, at);
 					}
 				}
 				return;
@@ -731,7 +733,7 @@ function validateGraph(schema: Schema, err: Report, warn: Report) {
 		// 日付は文字列として比べるので、形が違うと大小が狂う
 		for (const [d, x, xk] of [[l, e.r, r], [r, e.l, l]] as const) {
 			if (d.date && e.op !== 'contains' && badDate(x)) {
-				return err(`${where}: 「${d.name}」は日付なので、${show(x, xk)} ではなく "2026-01-31" の形(YYYY-MM-DD)で比べます`, at);
+				return err(`${where}: 「${d.name}」は日付なので、${show(x, xk)} ではなく、実在する日付を "2026-01-31" の形(YYYY-MM-DD)で書いて比べます`, at);
 			}
 		}
 		if (e.op === 'contains') {
@@ -812,6 +814,12 @@ function readExprs(n: NodeDef): Expr[] {
 	if (n.type !== 'result') return [];
 	return templateExprs(`${n.label ?? ''}\n${n.description ?? ''}`).flatMap((t) => (t.expr ? [t.expr] : []));
 }
+
+/** 式のどこかで today() を使っているか(使うなら、結果は回答した日によって変わる) */
+export const usesToday = (schema: Schema): boolean =>
+	[...schema.edges.flatMap((e) => (e.expr ? [e.expr] : [])), ...schema.nodes.flatMap((n) => (n.expr ? [n.expr] : readExprs(n)))].some((e) =>
+		callsFn(e, 'today')
+	);
 
 export const hasErrors = (problems: Problem[]) => problems.some((p) => p.level === 'error');
 

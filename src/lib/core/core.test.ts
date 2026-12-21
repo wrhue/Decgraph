@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { calc, evaluate, ExprError, fillTemplate, parseExpr, rewriteRefs, type Scope } from './expr';
+import { calc, evaluate, ExprError, fillTemplate, isDate, parseExpr, rewriteRefs, type Scope } from './expr';
 import { layout } from './layout';
-import { breakdown, buildAnswerYaml, checkAnswer, initialParams, outcomeText, walk, walkForm } from './play';
+import { breakdown, buildAnswerYaml, checkAnswer, currentParams, initialParams, outcomeText, walk, walkForm, walkStep } from './play';
 import { hasErrors, mergePoint, parseSchema, refUsers, scopeAt } from './schema';
 import type { Value } from './types';
 import { appendTest, parseTests, runTest } from './testcase';
@@ -1033,7 +1033,7 @@ describe('テストケース: 入力チェックと today', () => {
 		const r = runTest(car, { ...base, answers: { ...base.answers, grade: 21, postal_code: '100-0001' }, expect: {} });
 		const bad = r.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.actual}`);
 		expect(bad).toEqual(['回答 postal_code: 100-0001: 入力の形式が正しくありません', '回答 grade: 21: 20 以下で入力してください']);
-		expect(parseTests('tests:\n  - { name: a, today: 2027/01/01 }').problems[0]).toContain('today は YYYY-MM-DD');
+		expect(parseTests('tests:\n  - { name: a, today: 2027/01/01 }').problems[0]).toContain('today は、実在する日付');
 		expect(parseTests('tests:\n  - { name: a, today: 2027-01-01 }').tests[0].today).toBe('2027-01-01');
 	});
 });
@@ -1559,5 +1559,147 @@ tests:
 		const f = parseTests(`tests:\n  - name: t\n    answers: { yes: true, num: "5", day: "2020-01-01", sel: a, mul: [a] }\n`);
 		const r = runTest(s, f.tests[0]);
 		expect(r.checks.filter((c) => c.label === '回答 num')).toHaveLength(1);
+	});
+});
+
+describe('ロジックの見直し(2026-12-22)', () => {
+	const val = (src: string) => calc(parseExpr(src), scope({}));
+	const load = (f: string) => readFileSync(new URL(`../templates/${f}`, import.meta.url), 'utf8');
+	/** s → q → c(加算)→ m → 判定 */
+	const mk = (o: { q?: string; by?: string; edges?: string[]; head?: string; nodes?: string; tail?: string; v?: number }) => `
+id: t
+version: '1'
+${o.head ?? ''}
+vars:
+  v: { default: ${o.v ?? 0} }
+nodes:
+  - { id: s, type: start }
+  - { id: q, type: question, ${o.q ?? 'answer: number'} }
+  - { id: c, type: count, var: v, by: '${o.by ?? '1'}' }
+  - { id: m, type: match }
+  - { id: r, type: result, label: r }
+${o.nodes ?? ''}
+edges:
+  - { from: s, to: q }
+  - { from: q, to: c }
+  - { from: c, to: m }
+${(o.edges ?? ['else']).map((w) => `  - { from: m, to: r, when: '${w}' }`).join('\n')}
+${o.tail ?? ''}
+`;
+
+	it('一画面から一問ずつへ切り替えても、必須の設問を飛ばして判定を出さない', () => {
+		const s = parseSchema(load('car_insurance.yaml')).schema!;
+		const params = Object.fromEntries(s.params.map((p) => [p.name, p.default]));
+		const shown = walkForm(s, params, {}).answered.length;
+		expect(shown).toBeGreaterThan(1);
+		const w = walkStep(s, params, {}, shown);
+		expect(w.outcome).toBeNull();
+		expect(w.answered).toEqual([]);
+		expect(w.current?.id).toBe(walkForm(s, params, {}).answered[0]);
+	});
+	it('一問ずつ: 任意の空の設問では止まらず、合わない回答では止まる', () => {
+		const opt = parseSchema(mk({ q: 'answer: number, required: false' })).schema!;
+		expect(walkStep(opt, {}, {}, 1).outcome?.id).toBe('r');
+		const min = parseSchema(mk({ q: 'answer: number, min: 10' })).schema!;
+		expect(walkStep(min, {}, { q: 5 }, 1).current?.id).toBe('q');
+		expect(walkStep(min, {}, { q: 10 }, 1).outcome?.id).toBe('r');
+	});
+	it('小数の誤差で、切り上げ・切り捨て・四捨五入が 1 ずれない', () => {
+		expect(val('ceil(100 * 1.1)')).toBe(110);
+		expect(val('floor(1.15 * 100)')).toBe(115);
+		expect(val('floor(0.29 * 100)')).toBe(29);
+		expect(val('round(1.005, 2)')).toBe(1.01);
+		expect(val('round(8.325, 2)')).toBe(8.33);
+		expect(val('ceil(110.001)')).toBe(111);
+		expect(val('floor(109.999)')).toBe(109);
+		expect(val('round(1234, -2)')).toBe(1200);
+	});
+	it('判定の文: round の桁まで出し、-0 は出さない', () => {
+		const t = (x: string) => fillTemplate(x, scope({}));
+		expect(t('{{ round(3.14159, 2) }}')).toBe('3.14');
+		expect(t('{{ round(1234.5, 1) }}')).toBe('1,234.5');
+		expect(t('{{ 3.14159 }}')).toBe('3');
+		expect(t('{{ 0 - 0.4 }}')).toBe('0');
+	});
+	it('実在しない日付は通さない', () => {
+		expect(isDate('2028-02-29')).toBe(true);
+		for (const d of ['2026-02-29', '2026-02-30', '2026-13-01', '2026-00-10', '2026-1-1']) expect(isDate(d), d).toBe(false);
+		expect(errors(mk({ q: "answer: date, min: '2026-13-99'" })).join()).toContain('実在する日付');
+		expect(errors(mk({ q: 'answer: date', edges: ['q < "2026-02-31"', 'else'] })).join()).toContain('実在する日付');
+		expect(parseTests('tests:\n  - { name: a, today: 2026-99-99 }').problems.join()).toContain('実在する日付');
+	});
+	it('任意の設問が未回答のとき、どの線にも当てはまらない分岐を知らせる', () => {
+		const edges = ['q == "a"', 'q == "b"'];
+		expect(warnings(mk({ q: 'answer: select, required: false, options: [a, b]', edges })).join()).toContain('未回答 のとき');
+		expect(warnings(mk({ q: 'answer: select, options: [a, b]', edges }))).toEqual([]);
+	});
+	it('どの線にも当てはまらずに終わった分岐がわかる', () => {
+		const s = parseSchema(mk({ edges: ['q < 20', 'q > 20'] })).schema!;
+		expect(walkForm(s, {}, { q: 20 }).stuckAt).toBe('m');
+		expect(walkForm(s, {}, { q: 21 }).stuckAt).toBeNull();
+		const r = runTest(s, parseTests('tests:\n  - { name: a, answers: { q: 20 } }').tests[0]);
+		expect(r.notes.join()).toContain('分岐「m」でどの線にも当てはまらず');
+	});
+	it('内訳: 0 から始まらない変数は、はじめの値を出して合計と合わせる', () => {
+		const s = parseSchema(mk({ v: 1000, by: 'q' })).schema!;
+		const [b] = breakdown(s, walk(s, {}, { q: 5 }, 9));
+		expect(b.rows.map((r) => r.label)).toEqual(['はじめの値', 'c']);
+		expect(b.rows.reduce((n, r) => n + r.delta, 0)).toBe(b.total);
+	});
+	it('テストの変数は、期待に書いた桁まで比べる', () => {
+		const s = parseSchema(mk({ by: 'q' })).schema!;
+		const ok = (q: number, v: number) => runTest(s, parseTests(`tests:\n  - { name: a, answers: { q: ${q} }, expect: { vars: { v: ${v} } } }`).tests[0]).ok;
+		expect(ok(1.4, 1)).toBe(true);
+		expect(ok(1.4, 1.4)).toBe(true);
+		expect(ok(1.4, 0.9)).toBe(false);
+		expect(ok(1.1 + 2.2, 3.3)).toBe(true);
+	});
+	it('today() を使うスキーマの回答をテストに足すと、回答した日に固定する', () => {
+		const s = parseSchema(mk({ q: 'answer: date', edges: ['years_between(q, today()) >= 20', 'else'] })).schema!;
+		const w = walk(s, {}, { q: '2008-01-01' }, 9, '2026-12-22');
+		const text = appendTest('', s, 'x', {}, w, '2026-12-22');
+		expect(parseTests(text).tests[0].today).toBe('2026-12-22');
+		expect(runTest(s, parseTests(text).tests[0]).ok).toBe(true);
+		const no = parseSchema(mk({})).schema!;
+		expect(appendTest('', no, 'x', {}, walk(no, {}, { q: 1 }, 9))).not.toContain('today');
+	});
+	it('回答の途中でパラメーターを足す・型を変えると、既定値になる', () => {
+		const s = parseSchema(mk({ head: 'params:\n  a: { type: number, default: 3 }\n  b: { type: text, default: x }\n  n: { type: number, default: 1 }' })).schema!;
+		expect(currentParams(s, { a: 'old', old: 1, n: null })).toEqual({ a: 3, b: 'x', n: null });
+		expect(currentParams(s, { a: 9, b: 'y', n: 2 })).toEqual({ a: 9, b: 'y', n: 2 });
+	});
+	it('一画面: もう条件を満たしている割り込みが枝の中の加算で起きるなら、その先を出さない', () => {
+		const s = parseSchema(`
+id: t
+version: '1'
+vars:
+  hot: { default: 1 }
+  other: { default: 0 }
+nodes:
+  - { id: s, type: start }
+  - { id: q, type: question, answer: boolean }
+  - { id: m, type: match }
+  - { id: c, type: count, var: other }
+  - { id: j, type: merge }
+  - { id: q2, type: question, answer: text }
+  - { id: r, type: result, label: r }
+  - { id: i, type: interrupt, when: '$hot > 0' }
+  - { id: ri, type: result, label: ri }
+edges:
+  - { from: s, to: q }
+  - { from: q, to: m }
+  - { from: m, to: c, when: 'q' }
+  - { from: m, to: j, when: else }
+  - { from: c, to: j }
+  - { from: j, to: q2 }
+  - { from: q2, to: r }
+  - { from: i, to: ri }
+`).schema!;
+		expect(walkForm(s, {}, {}).answered).toEqual(['q']);
+		expect(walkForm(s, {}, { q: true }).outcome?.id).toBe('ri');
+		expect(walkForm(s, {}, { q: false }).answered).toEqual(['q', 'q2']);
+	});
+	it('constructor は id に使えない', () => {
+		expect(errors(base('', '').replace(/id: \w+, type: start/, 'id: constructor, type: start')).join()).toContain('予約語');
 	});
 });

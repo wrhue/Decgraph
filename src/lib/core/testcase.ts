@@ -9,14 +9,15 @@
 //       expect:                           # 書いた項目だけ確かめる
 //         result: quote                   # たどり着く判定の id(判定なしで終わるなら null)
 //         interrupted_by: special_case    # 割り込み(起きないなら null)
-//         vars: { premium: 29771 }        # 変数の値(小数は四捨五入して比べる)
+//         vars: { premium: 29771 }        # 変数の値(期待に書いた桁まで四捨五入して比べる)
 //         asked: [age, plan]              # 聞かれる設問(この順で、これだけ)
 //         not_asked: [grade]              # 聞かれない設問
 //         text: 年額                       # 判定の文に含まれる文字
 
 import { isMap, isSeq, parseDocument, type Document } from 'yaml';
 import { breakdown, checkAnswer, outcomeText, walk, type WalkResult } from './play';
-import { unknownKeys } from './schema';
+import { isDate, localToday, roundTo } from './expr';
+import { unknownKeys, usesToday } from './schema';
 import type { Schema, Value } from './types';
 
 export interface Expect {
@@ -124,8 +125,8 @@ export function parseTests(text: string): TestFile {
 		if (Array.isArray(e.asked)) expect.asked = strList(e.asked);
 		if (Array.isArray(e.not_asked)) expect.not_asked = strList(e.not_asked);
 		if (e.text != null) expect.text = String(e.text);
-		const today = typeof t.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.today) ? t.today : undefined;
-		if (t.today != null && !today) problems.push(`「${name}」の today は YYYY-MM-DD で書いてください`);
+		const today = isDate(t.today) ? t.today : undefined;
+		if (t.today != null && !today) problems.push(`「${name}」の today は、実在する日付を YYYY-MM-DD で書いてください`);
 		out.tests.push({ index: i, name, params, answers, expect, today, range });
 	});
 	return out;
@@ -150,7 +151,9 @@ export interface TestRun {
 
 const show = (v: unknown) =>
 	v === null || v === undefined ? '(なし)' : Array.isArray(v) ? v.join(', ') || '(なし)' : String(v);
-const round = (n: number) => Math.round(n).toLocaleString('ja-JP');
+/** 小数点以下の桁数(2.35 なら 2) */
+const decimals = (n: number) => Math.min(String(n).split('.')[1]?.length ?? 0, 15);
+const round = (n: number, digits: number) => roundTo(n, digits).toLocaleString('ja-JP', { maximumFractionDigits: digits });
 
 export function runTest(schema: Schema, t: TestCase): TestRun {
 	const checks: Check[] = [];
@@ -205,6 +208,7 @@ export function runTest(schema: Schema, t: TestCase): TestRun {
 	for (const s of w.steps) {
 		if (s.skipped) notes.push(`加算「${s.node}」の式が数値にならなかった(未回答の値を含むなど)ため、$${s.var} は変わっていません`);
 	}
+	if (w.stuckAt) notes.push(`分岐「${w.stuckAt}」でどの線にも当てはまらず、判定を出さずに終わりました`);
 	const unused = Object.keys(t.answers).filter((id) => byId.has(id) && !w.answered.includes(id));
 	if (unused.length) notes.push(`聞かれなかった設問の回答は使われていません: ${unused.join(', ')}`);
 
@@ -222,8 +226,10 @@ export function runTest(schema: Schema, t: TestCase): TestRun {
 	if ('interrupted_by' in ex) check('割り込み', show(ex.interrupted_by), show(w.interruptedBy));
 	for (const [k, v] of Object.entries(ex.vars ?? {})) {
 		const actual = w.vars[k];
-		if (actual === undefined) check(`変数 $${k}`, round(v), '(変数がありません)', false);
-		else check(`変数 $${k}`, round(v), round(actual), Math.round(actual) === Math.round(v));
+		// 期待に書いた桁まで比べる。整数に丸めてしまうと、係数のような小さい値の違いを見逃す
+		const d = decimals(v);
+		if (actual === undefined) check(`変数 $${k}`, round(v, d), '(変数がありません)', false);
+		else check(`変数 $${k}`, round(v, d), round(actual, d), roundTo(actual, d) === roundTo(v, d));
 	}
 	if (ex.asked) check('聞かれる設問', show(ex.asked), show(w.answered));
 	if (ex.not_asked) {
@@ -246,7 +252,8 @@ export function appendTest(
 	schema: Schema,
 	name: string,
 	params: Record<string, Value>,
-	w: WalkResult
+	w: WalkResult,
+	today = localToday()
 ): string {
 	const doc: Document = parseDocument(text.trim() ? text : `schema: ${schema.id}\ntests: []\n`);
 	if (!isMap(doc.contents)) throw new Error('テストケースYAMLが読めないため、追加できません');
@@ -254,12 +261,14 @@ export function appendTest(
 	const tests = doc.get('tests');
 	const expect: Record<string, unknown> = { result: w.outcome?.id ?? null };
 	if (w.interruptedBy) expect.interrupted_by = w.interruptedBy;
-	const vars = breakdown(schema, w).map((b) => [b.var, Math.round(w.vars[b.var])]);
+	const vars = breakdown(schema, w).map((b) => [b.var, roundTo(w.vars[b.var])]);
 	if (vars.length) expect.vars = Object.fromEntries(vars);
 	expect.asked = w.answered;
 	const item = doc.createNode({
 		name,
 		...(schema.params.length ? { params } : {}),
+		// today() を使うスキーマでは、日が変わると結果も変わる。回答した日に固定しておく
+		...(usesToday(schema) ? { today } : {}),
 		answers: Object.fromEntries(w.answered.map((id) => [id, w.values[id]])),
 		expect
 	});

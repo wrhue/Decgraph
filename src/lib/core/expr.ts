@@ -328,16 +328,20 @@ export function templateExprs(text: string): { src: string; expr?: Expr; error?:
 	});
 }
 
-/** 文中の {{ 式 }} を計算した値に置き換える。数値は四捨五入して 3 桁ごとに区切る */
+/** 文中の {{ 式 }} を計算した値に置き換える。数値は四捨五入して 3 桁ごとに区切る(`round(x, 2)` と書けば、その桁まで出す) */
 export function fillTemplate(text: string, s: Scope): string {
 	return text.replace(TEMPLATE, (_, src: string) => {
 		let v: Value;
+		let digits = 0;
 		try {
-			v = calc(parseExpr(src), s);
+			const e = parseExpr(src);
+			v = calc(e, s);
+			const d = e.k === 'call' && e.fn === 'round' && e.args[1] ? calc(e.args[1], s) : 0;
+			if (typeof d === 'number') digits = Math.min(Math.max(Math.trunc(d), 0), 15);
 		} catch {
 			return '?';
 		}
-		if (typeof v === 'number') return Math.round(v).toLocaleString('ja-JP');
+		if (typeof v === 'number') return roundTo(v, digits).toLocaleString('ja-JP', { maximumFractionDigits: digits });
 		if (v === null) return '—';
 		// はい/いいえ は回答画面と同じ言葉で出す
 		if (typeof v === 'boolean') return v ? 'はい' : 'いいえ';
@@ -423,18 +427,61 @@ export interface Scope {
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
+/** YYYY-MM-DD の形で、実在する日付か(2026-02-30 は違う) */
+export function isDate(v: unknown): v is string {
+	const m = typeof v === 'string' ? DATE_RE.exec(v) : null;
+	if (!m) return false;
+	const [y, mo, d] = m.slice(1).map(Number);
+	const t = new Date(Date.UTC(2000, mo - 1, d));
+	// 年は 0〜99 も書かれた通りに扱う
+	t.setUTCFullYear(y, mo - 1, d);
+	return t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
+}
+
+/** この端末の今日(YYYY-MM-DD) */
+export function localToday(): string {
+	const d = new Date();
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** 式が関数 fn を使っているか */
+export function callsFn(e: Expr, fn: string): boolean {
+	switch (e.k) {
+		case 'call':
+			return e.fn === fn || e.args.some((a) => callsFn(a, fn));
+		case 'not':
+			return callsFn(e.e, fn);
+		case 'logic':
+		case 'cmp':
+		case 'arith':
+			return callsFn(e.l, fn) || callsFn(e.r, fn);
+		case 'cond':
+			return callsFn(e.c, fn) || callsFn(e.a, fn) || callsFn(e.b, fn);
+	}
+	return false;
+}
+
+/**
+ * 小数の誤差(100 * 1.1 = 110.00000000000001 など)を落とす。
+ * そのまま切り上げ・切り捨てると 1 ずれるので、丸める前に通す
+ */
+const tidy = (n: number) => Number(n.toPrecision(15));
+/** 小数点以下 digits 桁に四捨五入する。-0 は 0 にする */
+export function roundTo(n: number, digits = 0): number {
+	const k = 10 ** digits;
+	return Math.round(tidy(n * k)) / k + 0;
+}
+
 function callFn(fn: string, a: Value[], s: Scope): Value {
 	const nums = a.every((x) => typeof x === 'number') ? (a as number[]) : null;
 	switch (fn) {
-		case 'round': {
-			if (!nums) return null;
-			const k = 10 ** (nums[1] ?? 0);
-			return Math.round(nums[0] * k) / k;
-		}
+		case 'round':
+			return nums && roundTo(nums[0], nums[1]);
 		case 'floor':
-			return nums && Math.floor(nums[0]);
+			return nums && Math.floor(tidy(nums[0]));
 		case 'ceil':
-			return nums && Math.ceil(nums[0]);
+			return nums && Math.ceil(tidy(nums[0])) + 0;
 		case 'abs':
 			return nums && Math.abs(nums[0]);
 		case 'min':
@@ -444,18 +491,13 @@ function callFn(fn: string, a: Value[], s: Scope): Value {
 		case 'count':
 			// 複数選択で選んだ数。未回答は 0
 			return Array.isArray(a[0]) ? a[0].length : a[0] === null ? 0 : null;
-		case 'today': {
-			const d = new Date();
-			const pad = (n: number) => String(n).padStart(2, '0');
-			return s.today ?? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-		}
+		case 'today':
+			return s.today ?? localToday();
 		case 'years_between': {
 			// from から to までの満年数(誕生日から今日までなら年齢)
-			const f = typeof a[0] === 'string' ? DATE_RE.exec(a[0]) : null;
-			const t = typeof a[1] === 'string' ? DATE_RE.exec(a[1]) : null;
-			if (!f || !t) return null;
-			const [fy, fm, fd] = f.slice(1).map(Number);
-			const [ty, tm, td] = t.slice(1).map(Number);
+			if (!isDate(a[0]) || !isDate(a[1])) return null;
+			const [fy, fm, fd] = a[0].split('-').map(Number);
+			const [ty, tm, td] = a[1].split('-').map(Number);
 			return ty - fy - (tm < fm || (tm === fm && td < fd) ? 1 : 0);
 		}
 	}

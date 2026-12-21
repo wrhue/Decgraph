@@ -71,11 +71,11 @@
 		return typeof opt?.value === 'number' ? String(opt.value) : JSON.stringify(value);
 	}
 
-	/** 今の条件があれば「かつ」でつなげて足す。|| を含む式は括弧でくくって意味を保つ */
+	/** 今の条件があれば「かつ」でつなげて足す。|| や「? :」を含む式は括弧でくくって意味を保つ */
 	function addCondition(cond: string): string {
 		const cur = text.trim();
 		if (!cur) return cond;
-		return `${cur.includes('||') ? `(${cur})` : cur} && ${cond}`;
+		return `${/\|\||\?/.test(cur) ? `(${cur})` : cur} && ${cond}`;
 	}
 
 	const commit = (when: string) => {
